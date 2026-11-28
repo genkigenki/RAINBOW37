@@ -14,7 +14,7 @@ uses the Pro build). Unofficial; the FM-1 build is unchanged.
 |---|---|
 | Keys F3..G5 | the FM-1's 27 keys: the friend sings, the letter shows |
 | Keys C3..E3, G#5..C6 | more notes; the friend hops |
-| 16 pads | the white keys F3..G5 (low row at the bottom), in their note colours; bright while held or when FOLLOW, GUESS or CHORDS light the key |
+| 16 pads | the white keys F3..G5 (low row at the bottom), in their note colours; bright while held or when FOLLOW, LISTEN, GUESS or CHORDS light the key |
 | K1 | volume (never above the grown-ups' VOLUME) |
 | K2 / K3 / K4 | beat speed / how the keys play / next friend |
 | K5..K8 and faders 1..4 | BIG/SMALL, DAY/NIGHT, ECHO, WIGGLE (a fader takes over once moved) |
@@ -43,6 +43,19 @@ BOARD=smk37 MODEL=mke sh build.sh       # build/rainbow37-mke.fwsc
 sh build.sh                             # the FM-1, last: the tests use its files
 sh tests/run_tests.sh
 ```
+
+## Your own songs (FOLLOW and LISTEN)
+
+The SMK-37 keeps 12 songs from MIDI files next to the built-in ones. The song uploader, `web/songs.html`, picks
+the tune out of a .mid, fits it to the keys F3..G5, finds its chords and sends it over USB (Chrome or Edge). You can
+choose the bars (a song holds 32 bars and 112 notes, so take a long song's chorus), the key, the tempo and the drums,
+and hear it first. The file stays on the computer. On the keyboard the new song plays at once in LISTEN and FOLLOW;
+SEQ goes through the built-in songs, then yours. They are kept in the flash, at 0xB1000 / 0xB2000 (A/B), and cleared
+with the store like everything else.
+
+To use the page without the website: `python3 -m http.server` in this folder, then open
+`http://localhost:8000/web/songs.html`. The site build (`web/make_site.py`) puts it at `webapp/songs/`. The protocol
+is in `web/EDITOR_PROTOCOL.md` (commands 96 to 98). The FM-1 build has no song slots: its flash has no room for them.
 
 ## Install and roll back
 

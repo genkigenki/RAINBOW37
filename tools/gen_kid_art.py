@@ -904,6 +904,17 @@ def icon_follow():                                               # piano keys, o
     return p.done()
 
 
+def icon_listen():                                               # headphones, and notes coming out
+    p = Pic()
+    p.d.arc([6 + OFF, 6 + OFF, 42 + OFF, 42 + OFF], 180, 360, fill=C["purple"] + (255,), width=5)   # the band
+    for x in (9, 39):                                            # the ear cups
+        p.ball(x, 30, 6, 10, "red", "dred")
+        p.ell(x, 30, 2, 5, "dred")
+    p.ell(20, 34, 3, 2, "blue"); p.rect(22, 24, 23, 34, "blue"); p.rect(22, 24, 26, 25, "blue")   # two notes between
+    p.ell(28, 40, 3, 2, "green"); p.rect(30, 30, 31, 40, "green"); p.rect(30, 30, 34, 31, "green")
+    return p.done()
+
+
 def icon_chords():                                               # piano keys, a chord of three lit in their colors
     p = Pic()
     p.rect(2, 22, 46, 46, "white")
@@ -1666,7 +1677,7 @@ STAND_INS = {                    # the look-alike's name: the stand-in's name an
     "RACCOON": ("SQUIRREL", squirrel),
 }
 
-ICONS = [icon_one, icon_choir, icon_strum, icon_accordion, icon_guess, icon_follow, icon_chords]
+ICONS = [icon_one, icon_choir, icon_strum, icon_accordion, icon_guess, icon_follow, icon_listen, icon_chords]
 
 
 # order = the firmware's (kid.c KID_SOUND)

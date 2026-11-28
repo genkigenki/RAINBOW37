@@ -371,6 +371,7 @@ static void fm1_main(void)
 #endif
             ui_leds();
 #if BOARD_SMK37
+            padled_flush();                           /* the pads' colours before the picture (it may take a while) */
             smk_faders();
 #endif
             ui_draw();
@@ -387,6 +388,8 @@ static void fm1_main(void)
             smk_wheels();                       /* (bends follow the wheel, not the screen) */
             if (!KID_ON())
                 smk_grid();
+            else
+                KID_PADS();                     /* (a key's pad lights now, not next frame) */
 #endif
 #if FELUCCA_OTA
             ed_service();                       /* editor replies without waiting for the next frame */

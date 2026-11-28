@@ -8,6 +8,7 @@
                               JieLi SDK files under Apache-2.0, see LICENSING.md)
   webapp/installer/index.html index_pkg.html, self-contained (fm1pkg.js, fm1ota.js, metadata inlined)
   webapp/editor/index.html    editor.html (+ fukiai.ttf, FUKIAI-LICENSE.txt)
+  webapp/songs/index.html     songs.html (+ kidsong.js): RAINBOW37's song uploader (.mid -> the keyboard's song slots)
   src/                        not touched
 
   web/make_site.py build/felucca-X.Y.fwsc X.Y OUT_DIR
@@ -75,6 +76,10 @@ def main(pkg, version, out):
     for doc in ("LICENSE", "LICENSING.md"):
         shutil.copy(HERE.parent / doc, fw / doc)
     shutil.copy(HERE / "editor.html", ed / "index.html")
+    songs = out / "webapp" / "songs"                # RAINBOW37: the song uploader (its module next to it)
+    songs.mkdir(parents=True, exist_ok=True)
+    shutil.copy(HERE / "songs.html", songs / "index.html")
+    shutil.copy(HERE / "kidsong.js", songs / "kidsong.js")
     for f in ("fukiai.ttf", "FUKIAI-LICENSE.txt", "fm1backup.js"):
         if (HERE / f).exists():
             shutil.copy(HERE / f, ed / f)
@@ -82,7 +87,7 @@ def main(pkg, version, out):
         '<!doctype html><meta charset="utf-8"><title>Felucca</title>'
         '<meta http-equiv="refresh" content="0; url=webapp/installer/">'
         '<a href="webapp/installer/">Felucca installer</a>\n', encoding="utf-8")
-    print(f"site: {out}: webapp/installer ({len(html)} B), webapp/editor, firmware/{name} ({len(raw)} B, {product})")
+    print(f"site: {out}: webapp/installer ({len(html)} B), webapp/editor, webapp/songs, firmware/{name} ({len(raw)} B, {product})")
 
 
 if __name__ == "__main__":

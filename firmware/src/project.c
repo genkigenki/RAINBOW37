@@ -1026,6 +1026,22 @@ static uint32_t chain_prepare(void)
     return 0;
 }
 
+#if KID_USONGS
+/* RAINBOW37: Rainbow mode's uploaded songs (kid.c ku_*, OBJ_KSONGS): the bank of len bytes, as the flash holds it
+ * (left in st_buf: read it before the next flash access), 0 if there is none; a record of it changed (src 0: zeros) */
+static const uint8_t *ku_bank_read(uint32_t len)
+{
+    st_hdr_t h;
+    if (!flash_ok || st_current(OBJ_KSONGS, &h) < 0 || h.len != len)
+        return 0;
+    return st_buf;
+}
+static int ku_bank_write(uint32_t len, uint32_t off, const void *src, uint32_t n)
+{
+    return flash_ok ? st_save_part(OBJ_KSONGS, len, off, src, n) : -1;
+}
+#endif
+
 static void settings_poll(void)
 {
 #if FELUCCA_FLASH

@@ -155,7 +155,7 @@ at 1..3 and hides 6 5 8: what it sets still plays the right kit, and the device 
 
 | cmd | Request args | Reply args |
 | --- | --- | --- |
-| 1 INFO | — | version string, NENGINES, P_COUNT, G_COUNT, NSTEP, P_E0, then NENGINES engine-name strings, then (v3) NTRK (4), then (v6) CHAIN_ROWS (16), then the tagged blocks `55 01 uiCaps`, `4D 01 64 01`, `42 01 3`, `46 01 nfactory nbank`, `53 01 3`, (1.0.3) `50 01 3` and (1.0.4) `4E 01 count` (MENU settings; 12, 1.1: 15, 1.2: 17, 1.1.5: 18) and (1.0.5) `52 01 4` (ratchet) and (1.1) `4C 01 1` (parameter locks) (below); older firmware ends earlier |
+| 1 INFO | — | version string, NENGINES, P_COUNT, G_COUNT, NSTEP, P_E0, then NENGINES engine-name strings, then (v3) NTRK (4), then (v6) CHAIN_ROWS (16), then the tagged blocks `55 01 uiCaps`, `4D 01 64 01`, `42 01 3`, `46 01 nfactory nbank`, `53 01 3`, (1.0.3) `50 01 3` and (1.0.4) `4E 01 count` (MENU settings; 12, 1.1: 15, 1.2: 17, 1.1.5: 18) and (1.0.5) `52 01 4` (ratchet) and (1.1) `4C 01 1` (parameter locks) and (RAINBOW37) `4B 01 slots` (Rainbow mode's song slots) (below); older firmware ends earlier |
 | 2 GET | scope, id | scope, id, v14 |
 | 3 SET | scope, id, v14 | scope, id, v14 (the value after clamping). Setting global `G_ENGSEL` (id from DESC label "ENG") changes the engine: its defaults, then its first preset (as on the device) |
 | 4 DUMP | — | engine, preset, then P_COUNT × v14 (the selected track), then G_COUNT × v14 (globals) |
@@ -840,3 +840,39 @@ device gone at ~0.3 s, the MIDI port gone at ~0.57 s and back at ~1.15 s; ON -> 
 at ~0.6 s while the MIDI port was not seen to disappear at all (so do not wait for a disconnect event: after
 a real change, wait ~1.5 s and open again). What the editor sends in that window is lost, `WATCH` ends with the
 bus reset (send `INFO` and `WATCH` again after reconnecting), and a backup in progress answers rc 5 (stale).
+
+## RAINBOW37: Rainbow mode's song slots (96-98)
+
+The SMK-37 build of Rainbow mode keeps 12 songs for FOLLOW and LISTEN that come from the computer: the song
+uploader (`web/songs.html`) turns a MIDI file into one (`web/kidsong.js`). INFO advertises `4B 01 slots` last (12);
+firmware without the tag (every FM-1 build: its flash map has no room for them) answers none of these commands.
+The songs are one flash object (`storage.c` `OBJ_KSONGS`, A/B at 0xB1000 / 0xB2000 on the SMK-37), read at power-on.
+
+| cmd | Request args | Reply args |
+| --- | --- | --- |
+| 96 KSONG_LIST | — | slots, record size (two 7-bit bytes, LSB first: 320), then per slot: used (0/1), bpm, bar (16 / 12), name string ("" if empty) |
+| 97 KSONG_PUT | slot (0..slots−1), the record packed (as `SMP_WRITE`: a byte of high bits, then up to 7 low parts) | slot, rc |
+| 98 KSONG_ERASE | slot | slot, rc |
+
+rc: 0 saved, 1 invalid (slot, size, or a record that would not play), 2 no flash, 3 stop playback first (the
+command stops it itself, and answers 3 if it does not stop in 100 ms), 4 the flash write failed. A saved song is
+FOLLOW's and LISTEN's song at once (LISTEN plays it from the top); an emptied one that was chosen gives way to the first
+built-in song. On the keyboard, SEQ steps through the built-in songs, then the slots that hold one.
+
+The record (320 bytes; `kid.c` above `KU_SLOTS`):
+
+| bytes | |
+| --- | --- |
+| 0, 1, 2 | `K`, `S`, version 1 |
+| 3 | tempo, 40..240 bpm (a quarter note) |
+| 4 | the drums: the beat's index (`kid.c` `KB_*`: DANCE 0 .. ACID 12, WALTZ 13, JIG 14), a bar as long as byte 5 |
+| 5 | a bar in sixteenths: 16 (4/4) or 12 (3/4, 6/8) |
+| 6 | the pickup: sixteenths before the first full bar, less than a bar |
+| 7 | notes and rests, 1..112 |
+| 8..23 | the name: A-Z, 0-9, space and `! - ? . ' #`, at most 15, 0-padded |
+| 24..87 | 32 bars × 2 halves: the chord's root, its pitch class + 1 (C = 1 .. B = 12), 0 none |
+| 88..311 | per note: its key, 0..26 (F3..G5) or 255 a rest; its length in sixteenths, 1..255 |
+| 312..319 | 0 |
+
+The song lasts at most the pickup and 32 bars and holds a note. The bass plays each half bar's root (the second half,
+when its chord is the first's, the fifth), the drums the beat, the friend the notes.

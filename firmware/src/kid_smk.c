@@ -123,12 +123,32 @@ static int kid_smk_input(uint32_t pressed)
 }
 
 /* the button LEDs (on / off on the SMK) and the pads: the white keys in their notes' colours (KID_NOTE_COL), dim at rest,
- * bright while held or lit (kid_lit_mask: FOLLOW's next key, GUESS's hint, CHORDS' chord) */
+ * bright while held or lit (kid_lit_mask: FOLLOW's next key, LISTEN's note, GUESS's hint, CHORDS' chord) */
 static uint32_t kid_lit_mask(uint32_t now);
+static uint32_t kid_pad_lit;                    /* the frame's kid_lit_mask (kid_pads: between frames) */
+
+/* the pads now: held keys from fm1_in.notes as they are, the lit ones as the frame found them; sent at once if a colour
+ * changed. The frame (kid_frame), each strip of the picture (kid_paint: ~10 ms) and the main loop's wait call it, so a
+ * pad lights within a strip of its key, not after the whole redraw (~30..80 ms at the LCD's 12 MHz) */
+static void kid_pads(void)
+{
+    uint32_t c, on = fm1_in.notes | kid_pad_lit;
+    if ((int32_t)(fm1_ms - padled_hold_until) < 0)      /* (console padtest has them) */
+        return;
+    for (c = 0; c < SMK_NPAD; c++) {
+        uint32_t key = SMK_WHITE_NOTE[c], col = KID_NOTE_COL[(53u + key) % 12u];
+        uint32_t lv = (on >> key) & 1u ? 160u : 12u;
+        uint32_t r = (col >> 11) << 3, g = ((col >> 5) & 0x3Fu) << 2, b = (col & 0x1Fu) << 3;
+        padled_set(SMK_PAD_OF_WHITE(c), (uint8_t)(r * lv >> 8), (uint8_t)(g * lv >> 8), (uint8_t)(b * lv >> 8));
+    }
+    padled_flush();
+}
+
 static void kid_smk_leds(void)
 {
     uint8_t nl[LED_BUF] = {0};
-    uint32_t k, c, lit = kid_lit_mask(fm1_ms);
+    uint32_t k, c;
+    kid_pad_lit = kid_lit_mask(fm1_ms);
     for (k = 0; k < KX_COUNT; k++)
         led_put(nl, panel.btn[KID_FX_BTN[k]], (kid.fx >> k) & 1u);
     led_put(nl, panel.btn[B_ARP], kid.arp && !kw.on);
@@ -136,12 +156,5 @@ static void kid_smk_leds(void)
     led_put(nl, panel.btn[B_PLAY], song.playing);
     for (c = 0; c < SMK_NLED; c++)
         fm1_led[c] = nl[c];
-    if ((int32_t)(fm1_ms - padled_hold_until) < 0)      /* (console padtest has them) */
-        return;
-    for (c = 0; c < SMK_NPAD; c++) {
-        uint32_t key = SMK_WHITE_NOTE[c], col = KID_NOTE_COL[(53u + key) % 12u];
-        uint32_t lv = ((fm1_in.notes | lit) >> key) & 1u ? 160u : 12u;
-        uint32_t r = (col >> 11) << 3, g = ((col >> 5) & 0x3Fu) << 2, b = (col & 0x1Fu) << 3;
-        padled_set(SMK_PAD_OF_WHITE(c), (uint8_t)(r * lv >> 8), (uint8_t)(g * lv >> 8), (uint8_t)(b * lv >> 8));
-    }
+    kid_pads();                                   /* (before the picture: it may take a while) */
 }
