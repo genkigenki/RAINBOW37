@@ -191,7 +191,7 @@ int main(void)
     ks_decode(si);
     check("... and its notes", ks.n == NGRACE && ks.key[NGRACE - 1u] == 74u - 53u && ks.at[ks.n] == 88u);
 
-    kid.f_song = KID_NSONGS - 1u;                                 /* (HAPPY BIRTHDAY) */
+    kid.f_song = KID_NSONGS - 1u;                                 /* (the last old song) */
     press(B_SEQ);
     run_ms(300);
     k = kid.f_song;

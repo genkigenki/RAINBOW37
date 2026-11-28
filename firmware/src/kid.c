@@ -1166,6 +1166,29 @@ static const kid_song_t KID_SONGS[] = {
      "A4h A4 C5q. B4e A4 G4q. A4e G4 E4h. D5h D5 F5q. D5e B4 C5h. E5h. C5q. G4e E4 G4q. F4e D4 C4h."},
     {"HAPPY BIRTHDAY", 108, KB_WALTZ, 12, 4, "C G G C C F C/G C",
      "G4e. G4s A4 G4 C5 B4h G4e. G4s A4 G4 D5 C5h G4e. G4s G5 E5 C5 B4 A4 F5e. F5s E5 C5 D5 C5h."},
+    /* RAINBOW37: more old ones, in C (the scores on their Wikipedia pages; FARMER IN THE DELL and THIS OLD MAN as sung in
+     * English; IF YOU'RE HAPPY's rests: clap clap) */
+    {"ITSY BITSY SPIDER", 112, KB_JIG, 12, 2, "C C G C C G G C C A A C C C G C",
+     "G3e C4 C4e C4 D4e E4q. E4 E4e D4 C4e D4 E4e C4h. E4q. E4 F4e G4q. G4q. F4 E4e F4 G4e E4h. "
+     "C4q. C4 D4e E4q. E4q. D4 C4e D4 E4e C4q. B3 B3e C4 C4e C4 D4e E4q. E4 E4e D4 C4e D4 E4e C4h."},
+    {"IF YOU'RE HAPPY", 132, KB_JIG, 12, 6, "C C G G G G C C F F C C G G C C",
+     "G3 G3e C4 C4e C4 C4e C4 C4e B3 C4e D4q. Rq. Rq. G3 G3e D4 D4e D4 D4e D4 D4e C4 D4e E4q. Rq. Rq. E4 E4e "
+     "F4 F4e F4 F4e A4 A4e F4 F4e E4 E4e E4 D4e C4 C4e E4 E4e D4 D4e D4 C4e B3 B3e A3 B3e C4q. Rq. Rq."},
+    {"HICKORY DICKORY", 96, KB_JIG, 12, 0, "C/G C C/G C C/G F/C G C",
+     "E4e F4e G4e G4e A4e B4e C5h Re G4e E4e F4e G4e G4e A4e B4e C5h Re G4e C5 C5e B4 B4e A4 A4e G4q. "
+     "G4e A4e G4e F4e E4e D4e C4h."},
+    {"POP GOES THE WEASEL", 120, KB_JIG, 12, 0, "C C G C C C F/G C",
+     "C4 C4e D4 D4e E4e G4e E4e C4q. C4 C4e D4 D4e E4q. C4e Rq C4 C4e D4 D4e E4e G4e E4e C4q. A4e Rq D4 F4e E4q. C4e Rq"},
+    {"BRAHMS LULLABY", 76, KB_WALTZ, 12, 4, "C C G G G G G C F C G C F C G C",
+     "E4e E4e G4q. E4e E4 G4 Rq E4e G4e C5 B4q. A4e A4 G4 D4e E4e F4 D4 D4e E4e F4 Rq D4e F4e B4e A4e G4 B4 "
+     "C5 Rq C4e C4e C5h A4e F4e G4h E4e C4e F4 G4 A4 G4h C4e C4e C5h A4e F4e G4h E4e C4e F4 E4 D4 C4h"},
+    {"ROCK-A-BYE BABY", 72, KB_JIG, 12, 0, "C C/G G F/C C C/G F/C G/C",
+     "E4e. G4s E5e D5 C5e E4e. G4s C5e B4q. F4e. G4s F5e E5 D5e D5e C5e A4e G4q. "
+     "E4e. G4s E5e D5 C5e E4e. G4s C5e B4q. G4e. C5s F5e E5 C5e D5e A4e B4e C5q."},
+    {"FARMER IN THE DELL", 120, KB_JIG, 12, 2, "C C C C C C C/G C",
+     "G3e C4 C4e C4 C4e C4q. Rq D4e E4 E4e E4 E4e E4q. Rq. G4q. G4 A4e G4 E4e C4 D4e E4 E4e D4 D4e C4q. Rq."},
+    {"THIS OLD MAN", 112, KB_MARCH, 16, 0, "C C F/C G C C/G G C",
+     "G4 E4 G4h G4 E4 G4h A4 G4 F4 E4 D4 E4 F4h E4e F4e G4 C4e C4e C4 C4e D4e E4e F4e G4h G4 D4 D4 F4 E4 D4 C4h"},
 };
 #define KID_NSONGS (sizeof KID_SONGS / sizeof KID_SONGS[0])
 
@@ -1204,6 +1227,7 @@ static int ku_bank_write(uint32_t len, uint32_t off, const void *src, uint32_t n
 #define KU_SLOTS 0u
 #endif
 #define KID_NALL (KID_NSONGS + KU_SLOTS)
+_Static_assert(KID_NALL < 64u, "a song's number in a uint8_t, and in 6 bits of the band's redraw signature (kid_band_setup)");
 
 #if KID_USONGS
 static int ku_char_ok(uint32_t c) { return c == ' ' || kid_glyph_of((char)c) >= 0; }   /* (what the band can write) */
@@ -2532,8 +2556,8 @@ static uint32_t kid_band_setup(uint32_t now)
         kf.ink = KID_WHITE;
         kf.bg = RGB(150, 110, 230);
         kf.bg2 = RGB(120, 84, 200);
-        sig = 0x200u | (uint32_t)kid.hint << 4 | (uint32_t)(v + 1) << 12 | (uint32_t)kid.beat << 20 | (uint32_t)kid.f_song << 26 |
-              (uint32_t)kid.c_lesson << 29;
+        sig = 0x200u | (uint32_t)kid.hint << 4 | (uint32_t)(v + 1) << 12 | (uint32_t)kid.beat << 20 |   /* (the name shown: */
+              (uint32_t)(kid.mode == KM_CHORDS ? kid.c_lesson : kid.f_song) << 26;   /* the lesson's or the song's, < 64) */
     } else {
         kf.band = KB_NAME;
         kf.txt = KID_NAME[kid_art(kid.fr)];

@@ -28,7 +28,7 @@ check("BEATS: the names and bar lengths of KID_BEATS", beatRows.length === K.BEA
 
 const PCL = { A: 9, B: 11, C: 0, D: 2, E: 4, F: 5, G: 7 };
 const songsSrc = kidc.slice(kidc.indexOf("static const kid_song_t KID_SONGS[] = {"), kidc.indexOf("#define KID_NSONGS"));
-const SONGS = [...songsSrc.matchAll(/\{"([A-Z ]+)", (\d+), KB_(\w+), (\d+), (\d+), "([^"]*)",\s*((?:"[^"]*"\s*)+)\}/g)].map((m) => {
+const SONGS = [...songsSrc.matchAll(/\{"([A-Z0-9 '.!?#-]+)", (\d+), KB_(\w+), (\d+), (\d+), "([^"]*)",\s*((?:"[^"]*"\s*)+)\}/g)].map((m) => {
   const notes = [];
   for (const t of m[7].replace(/"\s*"/g, "").replace(/"/g, "").split(/\s+/).filter(Boolean)) {
     const x = /^([A-GR])(#?)(\d?)([whqes]?)(\.?)$/.exec(t);
@@ -39,7 +39,7 @@ const SONGS = [...songsSrc.matchAll(/\{"([A-Z ]+)", (\d+), KB_(\w+), (\d+), (\d+
   const chords = m[6].split(" ").map((c) => c.split("/").map((h) => (PCL[h[0]] + (h[1] === "#" ? 1 : h[1] === "b" ? 11 : 0)) % 12));
   return { name: m[1], bpm: +m[2], beat: m[3], bar: +m[4], pick: +m[5], chords: chords.map((c) => (c.length > 1 ? c : [c[0], c[0]])), notes };
 });
-check(`kid.c: ${SONGS.length} songs read`, SONGS.length >= 13);
+check(`kid.c: ${SONGS.length} songs read, every one`, SONGS.length >= 21 && SONGS.length === (songsSrc.match(/^\s*\{"/gm) || []).length);
 
 // ---- a .mid writer (format 0 or 1, 480 ticks a quarter)
 function vlq(v) { const o = [v & 0x7F]; while ((v >>= 7)) o.unshift((v & 0x7F) | 0x80); return o; }
@@ -90,6 +90,20 @@ function songMidi(s, o = {}) {
   return midiFile([track(head), track(tune), track(acc)]);
 }
 const keysOf = (s) => s.notes.map(([p, d]) => [p < 0 ? K.REST : p - K.KEY_LO, d]);
+// what the page gives back for a song of kid.c's: a short rest is its note let go early (legato: joined to it), rests
+// one after another one rest, and a rest at the end is not in the .mid (nor the bar it fills alone)
+function pageOf(s) {
+  const out = [];
+  for (const [k, d] of keysOf(s)) {
+    const prev = out[out.length - 1];
+    if (k === K.REST && prev && (prev[0] === K.REST || d <= 1 || d * 4 <= prev[1] + d)) prev[1] += d;   // (rests: one)
+    else out.push([k, d]);
+  }
+  while (out.length && out[out.length - 1][0] === K.REST) out.pop();
+  return out;
+}
+const restless = (s) => !s.notes.some(([p]) => p < 0);            // (no rest: staccato reads the same)
+const barsOf = (s) => Math.ceil((pageOf(s).reduce((t, [, d]) => t + d, 0) - s.pick) / s.bar);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function roundTrip(s, o = {}, copts = {}) {
   const midi = K.parseMidi(songMidi(s, o));
@@ -99,21 +113,28 @@ function roundTrip(s, o = {}, copts = {}) {
 // ---- kid.c's songs, back from a .mid
 for (const s of SONGS) {
   const { song, warnings } = roundTrip(s);
-  const roots = s.chords.map((c) => c.map((r) => r + 1));
-  const okNotes = same(song.notes, keysOf(s)), okCh = same(song.chords, roots);
+  const roots = s.chords.slice(0, barsOf(s)).map((c) => c.map((r) => r + 1));
+  const okNotes = same(song.notes, pageOf(s)), okCh = same(song.chords, roots);
   const okBeat = s.bar === 16 || K.BEATS[song.beat][0] === s.beat;
   check(`${s.name}: ${song.notes.length} notes, pickup ${song.pick}, bars of ${song.bar}, ${song.chords.length} bars' chords, ${song.bpm} bpm${warnings.length ? " (" + warnings.join(" ") + ")" : ""}`,
-    okNotes && okCh && song.pick === s.pick && song.bar === s.bar && song.bpm === s.bpm && okBeat && song.name === s.name &&
+    okNotes && okCh && song.pick === s.pick && song.bar === s.bar && song.bpm === s.bpm && okBeat && song.name === K.cleanName(s.name) &&
     !K.validRecord(K.encodeRecord(song)).length);
-  if (!okNotes) console.log("   notes", JSON.stringify(song.notes), "\n   want ", JSON.stringify(keysOf(s)));
+  if (!okNotes) console.log("   notes", JSON.stringify(song.notes), "\n   want ", JSON.stringify(pageOf(s)));
   if (!okCh) console.log("   chords", JSON.stringify(song.chords), "\n   want  ", JSON.stringify(roots));
 }
 
 {
   const tw = SONGS.find((s) => s.name === "TWINKLE"), hb = SONGS.find((s) => s.name === "HAPPY BIRTHDAY");
   const want = keysOf(tw);
-  const stac = SONGS.filter((s) => !same(roundTrip(s, { staccato: true }).song.notes, keysOf(s))).map((s) => s.name);
-  check(`staccato notes (80 %): every song's same notes, no rests${stac.length ? " (not: " + stac.join(", ") + ")" : ""}`, !stac.length);
+  const stac = SONGS.filter(restless).filter((s) => !same(roundTrip(s, { staccato: true }).song.notes, pageOf(s))).map((s) => s.name);
+  check(`staccato notes (80 %): every song without rests (${SONGS.filter(restless).length}) the same notes, no rests${stac.length ? " (not: " + stac.join(", ") + ")" : ""}`, !stac.length);
+  const ex = SONGS.filter((s) => !restless(s) || pageOf(s).length !== s.notes.length);
+  const strict = ex.filter((s) => !same(roundTrip(s, {}, { legato: false }).song.notes, keysOf(s).reduce((o, n) => {
+    if (n[0] === K.REST && o.length && o[o.length - 1][0] === K.REST) o[o.length - 1] = [K.REST, o[o.length - 1][1] + n[1]];
+    else o.push([...n]);
+    return o;
+  }, []).filter((n, i, a) => n[0] !== K.REST || i < a.length - 1)));
+  check(`legato off: the songs with rests (${ex.length}) keep every rest but the last (rests together: one)${strict.length ? " (not: " + strict.map((s) => s.name).join(", ") + ")" : ""}`, ex.length >= 4 && !strict.length);
   check("format 0, note-offs as note-ons of velocity 0, running status: the same", same(roundTrip(tw, { format0: true, offAsOn: true }).song.notes, want));
   const hi = roundTrip(tw, { shift: 24 });
   check("a tune two octaves too high: put back on the keys, nothing moved alone", same(hi.song.notes, want) && hi.info.octave === -2 &&

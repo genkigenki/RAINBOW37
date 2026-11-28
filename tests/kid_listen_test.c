@@ -132,6 +132,15 @@ static uint32_t listen_for(uint32_t ms, const kid_song_t *g, uint32_t *mel_bad, 
     return steps;
 }
 
+/* FOLLOW + PLAY: the bass note on the next bar's first step (TWINKLE: bars of 16), 0 a rest. The band writes the
+ * KS_AHEAD steps ahead of the one playing again each tick, so that step is what will play; the rest of the ring still
+ * holds the song before's steps */
+static uint32_t next_bar_bass(void)
+{
+    uint32_t k = ((trk[1].seq_idx + 2u + 15u) / 16u * 16u) % KS_RING;
+    return trk[1].step[k].time == ST_NOTE ? trk[1].step[k].note[0] : 0u;
+}
+
 int main(void)
 {
     uint32_t mel, syn, bass, lit, heard, party, steps, i;
@@ -198,9 +207,7 @@ int main(void)
         uint32_t m3 = 0, r = 0, k;
         for (k = 0; k < 64u; k++)
             m3 |= trk[2].step[k].n;
-        for (k = 0; k < 64u; k++)
-            if (trk[1].step[k].time == ST_NOTE && (k % 16u) == 0u)
-                r = trk[1].step[k].note[0];
+        r = next_bar_bass();
         check("FOLLOW + PLAY: drums and bass (C: the first note's chord), no melody", song.playing && !m3 && r == 36u);
     }
     {   /* she plays C C G G A: the A is the F chord's (bar 2) */
@@ -218,9 +225,7 @@ int main(void)
             run_ms(80);
         }
         run_ms(1500);
-        for (k = 0; k < 64u; k++)
-            if (trk[1].step[k].time == ST_NOTE && (k % 16u) == 0u)
-                r = trk[1].step[k].note[0];
+        r = next_bar_bass();
         snprintf(what, sizeof what, "FOLLOW + PLAY: after C C G G A the bass is on F (%u, f_pos %u)", r, kid.f_pos);
         check(what, kid.f_pos == 5 && r == 41u);
     }
