@@ -113,6 +113,7 @@
 #endif
 #include "upreset.c"             /* user presets (RAM mirror; flash with FELUCCA_FLASH) */
 #include "project.c"
+#include "snoop_smk.c"           /* SNOOP37 Dad Mode (BOARD_SMK37 && FELUCCA_KID) */
 #if FELUCCA_OTA
 #include "ota.c"
 #include "ota_hw.c"

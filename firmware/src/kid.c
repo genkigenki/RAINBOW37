@@ -321,7 +321,7 @@ static const int8_t KID_SIN[32] = {0, 25, 49, 71, 90, 106, 117, 125, 127, 125, 1
                                    0, -25, -49, -71, -90, -106, -117, -125, -127, -125, -117, -106, -90, -71, -49, -25};
 
 enum { KH_NONE, KH_SIZE, KH_NIGHT, KH_ECHO, KH_WIGGLE, KH_SPEED, KH_CHORD, KH_SPARKLE, KH_BEAT, KH_VOLUME, KH_NEWSONG, KH_SONG,
-       KH_LOOK };
+       KH_LOOK, KH_SMK };
 enum { KB_NAME, KB_NOTE, KB_HINT, KB_CHORD };
 /* ALGORITHM: how the keys play (kid_mode_set). CHOIR: three friends sing a chord; STRUM: an Omnichord (seq.c
  * kb_strum_map); GUESS: an ear game; FOLLOW: songs to learn, the next key lit; LISTEN: the friend plays the song
@@ -465,6 +465,7 @@ static const uint8_t *kid_row(uint32_t art, uint32_t ry)
 #define KID_OUTER_PC(now) (-1)
 #define KID_WIG kid.wiggle                     /* WIGGLE (the SMK: KNOB 4's and the mod wheel's) */
 #define KID_PRESET_TURN() panel_enc(EN_PRESET)
+#define KID_KEEP_BEAT() 0
 #endif
 
 static void kid_sound_to(track_t *t, uint32_t fr);
@@ -528,6 +529,9 @@ static void kid_knobs(void)                       /* the knobs' state into the f
             c->p[P_MUTE] = 0;
         }
     }
+#if BOARD_SMK37
+    kid_smk_apply();
+#endif
     song.octave = kid.mode >= KM_GUESS || drum_track(t) ? 0 : kid.oct;   /* (GUESS, FOLLOW, LISTEN: the keys where the notes
                                                   * are; a drum friend: each key always its drum, big or small) */
 }
@@ -565,6 +569,9 @@ static void kid_sound(void)
     kid.rev0 = (uint8_t)t->p[P_REV];
     kid.dly0 = (uint8_t)t->p[P_DLY];
     kid.voice0 = (uint8_t)t->p[P_VOICE];
+#if BOARD_SMK37
+    kid_smk_sound_base();
+#endif
     kid_knobs();
 }
 
@@ -658,14 +665,20 @@ static void kid_beat_load(void)
     bt->p[P_GLIDE] = b->acid ? 26 : 0;             /* (ACID: its slides ~60 ms, as a 303's; in TIME mode, see KID_SOUND) */
     bt->p[P_GLMODE] = 1;
     song.g[G_BPM] = b->bpm;
+#if BOARD_SMK37
+    kid_smk_apply();
+#endif
 }
 
 static void kid_friend(uint32_t f)
 {
     kid.fr = (uint8_t)(f % KID_N);
+#if BOARD_SMK37
+    kid_smk_friend();
+#endif
     kid_sound();
     kid.scene = KID_SOUND[kid.fr].sky;
-    if (kid.beat != KID_SOUND[kid.fr].beat) {
+    if (!KID_KEEP_BEAT() && kid.beat != KID_SOUND[kid.fr].beat) {
         kid.beat = KID_SOUND[kid.fr].beat;
         kid_beat_load();
     }
@@ -720,6 +733,9 @@ static void kid_enter(void)
 {
     led_pos_init();
     song.sel = 0;
+#if BOARD_SMK37
+    kid_smk_enter();
+#endif
 #if KID_USONGS
     ku_load();                                    /* (the uploaded songs' names and tempos) */
 #endif
@@ -738,9 +754,20 @@ static int autosave_boot(int allowed);           /* (project.c) */
  * writes: main.c skips autosave_poll while Rainbow mode is on) */
 static void kw_leave(void);
 static void kid_mode_set(uint32_t m);
+#if BOARD_SMK37
+static void snoop_enter(int from_kid);
+static void kid_reenter(void)
+{
+    kid.on = 1;
+    kid.ready = 0;
+}
+#endif
 
 static void kid_leave(void)
 {
+#if BOARD_SMK37
+    snoop_enter(1);
+#else
     if (kw.on)
         kw_leave();
     kid_mode_set(KM_ONE);                         /* (the keys back to their own notes: STRUM off) */
@@ -754,6 +781,7 @@ static void kid_leave(void)
     lcd_fill(0, 0, 240, 240, T_BG);
     ui.home = 1;
     ui.force = 1;
+#endif
 }
 
 /* ---------------------------------------------------------------- input */
@@ -1045,6 +1073,10 @@ static void kw_enter(void)
     }
     kw.on = 1;
     kb_strum = kb_accord = 0;
+#if BOARD_SMK37
+    kid_smk_loop_stop(1);
+    kb_layer_trk = 0;
+#endif
     kid.acc_fr = 0xFF;                                            /* (track 3 is the band's now) */
     kw.col = -1;
     kw.sig = 0;
@@ -1304,6 +1336,16 @@ static uint32_t kid_song_next(uint32_t si)                      /* SEQ: the next
             return (si + i) % KID_NALL;
     return 0;
 }
+#if BOARD_SMK37
+static uint32_t kid_song_prev(uint32_t si)                      /* SMK-37 < / K5: previous song (wraps to uploaded ones) */
+{
+    uint32_t i;
+    for (i = 1; i <= KID_NALL; i++)
+        if (kid_song_there((si + KID_NALL - i) % KID_NALL))
+            return (si + KID_NALL - i) % KID_NALL;
+    return 0;
+}
+#endif
 
 static void ks_decode(uint32_t si)
 {
@@ -1395,6 +1437,14 @@ static void ks_decode(uint32_t si)
     ks.ok = 1;
 }
 
+#if BOARD_SMK37
+static const kid_beat_t *kid_active_beat(void)
+{
+    uint32_t bi = kid_song_mode() ? kid_song(kid.f_song)->beat % KB_ALL : kid.beat % KB_COUNT;
+    return &KID_BEATS[bi];
+}
+#endif
+
 static uint32_t ks_nth(uint32_t i)                              /* the index of note i (rests not counted), n past the end */
 {
     uint32_t j;
@@ -1466,6 +1516,9 @@ static void kid_song_band(void)
     kid.s_band = 1;
     kid.s_song = kid.f_song;
     kid.s_cur = 0xFF;
+#if BOARD_SMK37
+    kid_smk_apply();
+#endif
 }
 
 static void ks_put(step_t *s, uint32_t time, uint32_t note, uint32_t vel)   /* a ring step (the ISR reads them) */
@@ -1594,6 +1647,28 @@ static const kid_lesson_t KID_LESSONS[] = {
                                                   * bass plays the root, as lofi keys do) */
 };
 #define KID_NLESSONS (sizeof KID_LESSONS / sizeof KID_LESSONS[0])
+#if BOARD_SMK37
+static void kid_browse_step(int32_t dir)
+{
+    if (kid.mode == KM_CHORDS && !kw.on) {
+        kid.c_lesson = (uint8_t)(((int32_t)kid.c_lesson + (dir > 0 ? 1 : (int32_t)KID_NLESSONS - 1)) % (int32_t)KID_NLESSONS);
+        kid.c_pos = kid.c_ok = 0;
+        kid.c_held = fm1_in.notes;
+        if (kid.c_beat)
+            kid_beat_load();
+        kid_hint(KH_SONG);
+    } else if (kid_song_mode()) {
+        kid.f_song = (uint8_t)(dir > 0 ? kid_song_next(kid.f_song) : kid_song_prev(kid.f_song));
+        kid.f_pos = 0;
+        kid.f_done_ms = 0;
+        kid.st_n = 0;
+        kid_beat_load();
+        if (song.playing || kid.mode == KM_LISTEN)
+            kid.s_auto = fm1_ms | 1u;
+        kid_hint(KH_SONG);
+    }
+}
+#endif
 
 /* chord i of a lesson: its keys (a bit a key), its root's pitch class, its name into name (the band's), 0 none */
 static uint32_t kid_lesson_chord(uint32_t lesson, uint32_t i, uint32_t *root, char *name, uint32_t cap)
@@ -1639,6 +1714,10 @@ static void kid_mode_set(uint32_t m)
     if (kid.mode == KM_GUESS && kid.g_state == KG_SING)
         kid_sing(kid.g_note, 0);
     kid.mode = (uint8_t)(m % KM_COUNT);
+#if BOARD_SMK37
+    if (kid.mode == KM_LISTEN || kid.mode == KM_FOLLOW || kid.mode == KM_GUESS)
+        kid_smk_loop_stop(kid.mode == KM_LISTEN || kid.mode == KM_FOLLOW);
+#endif
     kid.c_pos = kid.c_ok = 0;
     kid.c_held = fm1_in.notes;
     kid.c_yes_ms = 0;
@@ -1821,6 +1900,10 @@ static void kid_input(void)
                 kid.g_ms = fm1_ms;
                 break;
             }
+#if BOARD_SMK37
+            if (!kw.on && kid_smk_play_press())
+                break;
+#endif
             kid.s_auto = 0;
             if (song.playing || chain_busy()) {
                 transport_req = 2;
@@ -1843,6 +1926,10 @@ static void kid_input(void)
             kid_hint(KH_SPARKLE);
             break;
         case B_SEQ:
+#if BOARD_SMK37
+            if (!kw.on)
+                kid_smk_seq_btn();
+#endif
             if (kid.mode == KM_CHORDS && !kw.on) {   /* CHORDS: the next lesson */
                 kid.c_lesson = (uint8_t)((kid.c_lesson + 1u) % KID_NLESSONS);
                 kid.c_pos = kid.c_ok = 0;
@@ -1881,6 +1968,10 @@ static void kid_input(void)
                 kw.clear_ms = fm1_ms | 1u;
                 break;
             }
+#if BOARD_SMK37
+            kid_smk_rec_press();
+            break;
+#endif
             kid.scene = (uint8_t)((kid.scene + 1u) % KS_COUNT);
             kid.full = 1;
             kid.party_ms = fm1_ms | 1u;
@@ -2523,7 +2614,7 @@ static uint32_t kid_band_setup(uint32_t now)
         kf.bg2 = kid_mix(kf.bg, RGB(0, 0, 0), 60u);
         sig = 0x400u | kid.fxk;
     } else if (kid.hint != KH_NONE && now - kid.hint_ms < 1500u) {
-        static const char *const WORD[] = {"", "", "DAY", "ECHO", "WIGGLE", "", "", "SPARKLE", "", "VOLUME", "", "", ""};
+        static const char *const WORD[] = {"", "", "DAY", "ECHO", "WIGGLE", "", "", "SPARKLE", "", "VOLUME", "", "", "", ""};
         int32_t v = 0;
         kf.band = KB_HINT;
         kf.txt = WORD[kid.hint];
@@ -2549,6 +2640,9 @@ static uint32_t kid_band_setup(uint32_t now)
             v = -1;
             break;
         case KH_LOOK: kf.txt = KID_VOL_BYTE & KID_HIDE_BIT ? "LOOK-ALIKES OFF" : "LOOK-ALIKES ON"; v = -1; break;
+#if BOARD_SMK37
+        case KH_SMK: kf.txt = ksmk.htxt; v = ksmk.hval; break;
+#endif
         default: break;
         }
         kf.meter = (int8_t)clamp(v, -1, 8);
@@ -2558,6 +2652,10 @@ static uint32_t kid_band_setup(uint32_t now)
         kf.bg2 = RGB(120, 84, 200);
         sig = 0x200u | (uint32_t)kid.hint << 4 | (uint32_t)(v + 1) << 12 | (uint32_t)kid.beat << 20 |   /* (the name shown: */
               (uint32_t)(kid.mode == KM_CHORDS ? kid.c_lesson : kid.f_song) << 26;   /* the lesson's or the song's, < 64) */
+#if BOARD_SMK37
+        if (kid.hint == KH_SMK)
+            sig ^= (uint32_t)ksmk.hsig << 20 | (uint32_t)ksmk.layer_fr << 12;
+#endif
     } else {
         kf.band = KB_NAME;
         kf.txt = KID_NAME[kid_art(kid.fr)];
@@ -2574,7 +2672,24 @@ static uint32_t kid_band_setup(uint32_t now)
     kf.bt.x = (int16_t)((240 - (int32_t)w) / 2);
     if (kw.on && kf.band == KB_NAME)                      /* (WRITE: beside the friend) */
         kf.bt.x = (int16_t)(58 + (178 - (int32_t)w) / 2);
-    kf.bt.y = (int16_t)(kf.band == KB_NOTE ? KID_BAND_Y + 5 : KID_BAND_Y + ((kf.band == KB_HINT ? 40 : 56) - 7 * kf.bt.sc) / 2 + 2);
+    kf.bt.y = (int16_t)(kf.band == KB_NOTE ? KID_BAND_Y + 5 :
+                        KID_BAND_Y + ((kf.band == KB_HINT && kf.meter >= 0 ? 40 : 56) - 7 * kf.bt.sc) / 2 + 2);
+#if BOARD_SMK37
+    if (kf.band == KB_HINT && kid.hint == KH_SMK && ksmk.hlay) {   /* Layer 2 picker: its picture on the left, name on 2 lines */
+        int32_t sc2 = len <= 9u ? 3 : 2;
+        str_cpy(kf.l1, "LAYER 2", sizeof kf.l1);
+        str_cpy(kf.l2, kf.txt, sizeof kf.l2);
+        kf.bt.s = kf.l1;
+        kf.bt.sc = 2;
+        kf.bt.x = (int16_t)(58 + (178 - (int32_t)(7u * 12u - 2u)) / 2);
+        kf.bt.y = KID_BAND_Y + 10;
+        kf.bt2.s = kf.l2;
+        kf.bt2.sc = (int16_t)sc2;
+        kf.bt2.x = (int16_t)(58 + (178 - (int32_t)(len * 6u * (uint32_t)sc2 - (uint32_t)sc2)) / 2);
+        kf.bt2.y = KID_BAND_Y + 29;
+        return sig;
+    }
+#endif
     if (kf.bt.x < 4 && len < sizeof kf.l1) {              /* too wide even at 3: two lines, split at the middle space */
         uint32_t i, cut = 0;
         for (i = 0; i < len; i++)
@@ -2669,6 +2784,13 @@ static uint16_t kid_band_px(int32_t x, int32_t y)
         if (p >= 0)
             return (uint16_t)p;
     }
+#if BOARD_SMK37
+    if (kf.band == KB_HINT && kid.hint == KH_SMK && ksmk.hlay && x < 56 && y >= (int32_t)KID_BAND_Y + 5) {
+        int32_t p = kw_sprite(ksmk.layer_fr % KID_N, x - 4, y - ((int32_t)KID_BAND_Y + 6), 48);
+        if (p >= 0)
+            return (uint16_t)p;
+    }
+#endif
     k = kid_text_at(&kf.bt, x, y, kf.ol);
     if (!k && kf.bt2.sc)
         k = kid_text_at(&kf.bt2, x, y, kf.ol);

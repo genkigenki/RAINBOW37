@@ -9,6 +9,7 @@
   webapp/installer/index.html index_pkg.html, self-contained (fm1pkg.js, fm1ota.js, metadata inlined)
   webapp/editor/index.html    editor.html (+ fukiai.ttf, FUKIAI-LICENSE.txt)
   webapp/songs/index.html     songs.html (+ kidsong.js): RAINBOW37's song uploader (.mid -> the keyboard's song slots)
+  webapp/jam/index.html       jam.html (+ kidjam.js): RAINBOW37's USB audio & MIDI jam recorder
   src/                        not touched
 
   web/make_site.py build/felucca-X.Y.fwsc X.Y OUT_DIR
@@ -80,6 +81,10 @@ def main(pkg, version, out):
     songs.mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE / "songs.html", songs / "index.html")
     shutil.copy(HERE / "kidsong.js", songs / "kidsong.js")
+    jam = out / "webapp" / "jam"                    # RAINBOW37: the USB audio & MIDI jam recorder
+    jam.mkdir(parents=True, exist_ok=True)
+    shutil.copy(HERE / "jam.html", jam / "index.html")
+    shutil.copy(HERE / "kidjam.js", jam / "kidjam.js")
     for f in ("fukiai.ttf", "FUKIAI-LICENSE.txt", "fm1backup.js"):
         if (HERE / f).exists():
             shutil.copy(HERE / f, ed / f)
@@ -87,7 +92,7 @@ def main(pkg, version, out):
         '<!doctype html><meta charset="utf-8"><title>Felucca</title>'
         '<meta http-equiv="refresh" content="0; url=webapp/installer/">'
         '<a href="webapp/installer/">Felucca installer</a>\n', encoding="utf-8")
-    print(f"site: {out}: webapp/installer ({len(html)} B), webapp/editor, webapp/songs, firmware/{name} ({len(raw)} B, {product})")
+    print(f"site: {out}: webapp/installer ({len(html)} B), webapp/editor, webapp/songs, webapp/jam, firmware/{name} ({len(raw)} B, {product})")
 
 
 if __name__ == "__main__":
