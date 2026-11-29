@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Felucca on the M-Vave SMK-37 Pro (BOARD_SMK37) */
 /* SMK-37 Pro store owner tag (storage.c st_owner_check, build with -DBOARD_SMK37=1): a simulated flash with
- * another firmware's store, an untagged one and Felucca's own; only FL_DATA objects, the voice bank and the tag
- * sector are ever erased, and ours is kept. */
+ * another firmware's store, an untagged one and Felucca's own; only FL_DATA objects, the voice bank, the uploaded
+ * songs (RAINBOW37) and the tag sector are ever erased, and ours is kept. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,7 +21,8 @@ static int bad_write;
 static int st_read(uint32_t off, void *dst, uint32_t n) { memcpy(dst, nor + off, n); return 0; }
 static int st_erase(uint32_t off)
 {
-    if ((off & 0xFFFu) || !(FL_IN(off, 0x1000u, 0x9D000u, 0xAF000u) || off == 0xAF000u || off == 0xB0000u))
+    if ((off & 0xFFFu) || !(FL_IN(off, 0x1000u, 0x9D000u, 0xAF000u) || off == 0xAF000u || off == 0xB0000u || off == 0xB1000u ||
+                            off == 0xB2000u))
         bad_write++;
     memset(nor + off, 0xFF, 0x1000);
     return 0;
@@ -46,6 +47,8 @@ static void fill(void)
     memset(nor, 0xFF, sizeof nor);
     memset(nor + 0x9D000, 0x11, 0x12000);          /* objects */
     memset(nor + 0xB0000, 0x22, 0x1000);           /* voice bank */
+    memset(nor + 0xB1000, 0x55, 0x2000);           /* RAINBOW37: the uploaded songs (A/B) */
+    memset(nor + 0xB3000, 0x66, 0x1000);           /* spare: never touched */
     memset(nor + 0xC1000, 0x33, 0x1000);           /* USRTRIM: never touched */
     memset(nor + 0xC2000, 0x44, 0x1000);           /* a user sample */
 }
@@ -53,10 +56,13 @@ static int store_erased(void)
 {
     uint32_t i;
     for (i = 0x9D000; i < 0xAF000; i++) if (nor[i] != 0xFF) return 0;
-    for (i = 0xB0000; i < 0xB1000; i++) if (nor[i] != 0xFF) return 0;
+    for (i = 0xB0000; i < 0xB3000; i++) if (nor[i] != 0xFF) return 0;
     return 1;
 }
-static int others_kept(void) { return nor[0xC1000] == 0x33 && nor[0xC1FFF] == 0x33 && nor[0xC2000] == 0x44; }
+static int others_kept(void)
+{
+    return nor[0xC1000] == 0x33 && nor[0xC1FFF] == 0x33 && nor[0xC2000] == 0x44 && nor[0xB3000] == 0x66;
+}
 
 int main(void)
 {
@@ -76,12 +82,13 @@ int main(void)
     memcpy(nor + 0xAF000, OURS, 16u);
     st_owner_cleared = 0;
     st_owner_check();
-    check("our own store: kept as it is", nor[0x9D000] == 0x11 && nor[0xB0000] == 0x22 && !st_owner_cleared);
+    check("our own store: kept as it is (the uploaded songs too)", nor[0x9D000] == 0x11 && nor[0xB0000] == 0x22 &&
+          nor[0xB1000] == 0x55 && nor[0xB2FFF] == 0x55 && !st_owner_cleared);
     fill();
     st_owner_check();
     check("an untagged store (FELUCCA_DATA_UNTAGGED_OK 0): cleared, tagged", store_erased() &&
           !memcmp(nor + 0xAF000, OURS, 16u) && others_kept());
-    check("nothing written outside FL_DATA's objects, the voice bank and the tag", bad_write == 0);
+    check("nothing written outside FL_DATA's objects, the voice bank, the songs and the tag", bad_write == 0);
     printf("%s\n", bad ? "SMK OWNER TEST FAILED" : "smk owner test passed");
     return bad != 0;
 }

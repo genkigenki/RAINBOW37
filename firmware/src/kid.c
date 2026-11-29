@@ -9,8 +9,9 @@
  *   ALGORITHM   how the keys play, a step a turn, each with a picture: 1 FRIEND, 3 FRIENDS (a key plays a chord in
  *               key), STRUM (an Omnichord: black keys pick a chord, white keys strum it), ACCORDION (a black key plays
  *               its chord, white keys their own notes), GUESS (an ear game: a friend sings a note,
- *               she finds it), FOLLOW (songs to learn: the next key lights, SEQ the next song). Keys held together
- *               show their letters in their colours and the chord's name
+ *               she finds it), FOLLOW (songs to learn: the next key lights, SEQ the next song; PLAY a band that waits
+ *               for her), LISTEN (the friend plays the song with a band, the keys lit along), CHORDS (chord lessons).
+ *               Keys held together show their letters in their colours and the chord's name
  *   SELECT      the beat slower / faster
  *   KNOB 1      big / small: the octave (low notes, a big friend; high notes, a small one); OCT- / OCT+ too
  *   KNOB 2      day / night: the sky, the sun and the moon, and the sound gets darker (FX filter)
@@ -42,6 +43,12 @@
 #ifndef FELUCCA_KID
 #define FELUCCA_KID 1
 #endif
+#ifndef KID_USONGS                      /* RAINBOW37: songs uploaded from a .mid (web/songs.html), kept in the flash */
+#define KID_USONGS (BOARD_SMK37 && FELUCCA_KID)   /* (storage.c OBJ_KSONGS: the SMK-37 has a place, the FM-1 none) */
+#endif
+#if KID_USONGS
+static void ku_load(void);
+#endif
 #if FELUCCA_KID
 #include "kid_art.h"                    /* KID_N friends: KID_NAME, KID_PAL, KID_RLE (tools/gen_kid_art.py); and
                                          * KID_HELLO_NAME, the child's name in the hello (from the build's environment,
@@ -66,7 +73,9 @@ static const uint16_t KID_VOL_CAP[8] = {362, 512, 724, 1024, 1448, 2048, 2896, 4
 enum { KS_RAINBOW, KS_STARS, KS_HEARTS, KS_BUBBLES, KS_FLOWERS, KS_CONFETTI, KS_CLOUDS, KS_SNOW, KS_LEAVES, KS_DESERT,
        KS_STREET, KS_COUNT };
 enum { KB_DANCE, KB_MARCH, KB_SPOOKY, KB_ROCK, KB_DISCO, KB_HIPHOP, KB_TRAIN, KB_SAMBA, KB_REGGAE, KB_LULLABY,
-       KB_HOEDOWN, KB_LOFI, KB_ACID, KB_COUNT };
+       KB_HOEDOWN, KB_LOFI, KB_ACID, KB_COUNT,
+       KB_WALTZ = KB_COUNT, KB_JIG, KB_ALL };   /* (WALTZ, JIG: 12 steps, for the songs in 3/4 and 6/8 only; SEQ and
+                                                  * WRITE pick from the first KB_COUNT) */
 
 /* each friend's sound, in the order of KID_NAME: an engine and one of its factory presets (by name), its level
  * (P_LEVEL, 1/2 dB steps: the friends measured alike, about 0.14 peak with MASTER up), its home sky and its
@@ -205,8 +214,9 @@ typedef struct {
     uint8_t bass[16];
     uint8_t bfl[16];                    /* its steps' SF_ACCENT (1) and SF_SLIDE (2) */
     uint8_t acid;                       /* the bass plays ANALOG's ACID (a 303's squelch), not SQR BASS */
+    uint8_t len;                        /* its steps (a bar), 0: 16 */
 } kid_beat_t;
-static const kid_beat_t KID_BEATS[KB_COUNT] = {
+static const kid_beat_t KID_BEATS[KB_ALL] = {
     {"DANCE", 112, KD_HOP, 92, 100,
      {"x...x...x...x...", "....x.......x...", "............x...", "..x...x...x...x.", "..............x.", 0, 0, 0},
      {36, 0, 48, 0, 36, 0, 48, 0, 36, 0, 48, 0, 43, 0, 48, 0}},
@@ -249,6 +259,10 @@ static const kid_beat_t KID_BEATS[KB_COUNT] = {
      {"x...x...x...x...", 0, "....x.......x...", "x.x.x.x.x.x.x.x.", "..x...x...x...x.", 0, 0, 0},
      {45, 45, 57, 45, 0, 48, 45, 55, 45, 0, 57, 52, 45, 48, 0, 50},
      {1, 0, 2, 0, 0, 0, 1, 2, 0, 0, 1, 0, 0, 2, 0, 1}, 1},
+    {"WALTZ", 108, KD_SWAY, 90, 102,                 /* 3/4, oom-pah-pah (the songs': their bass plays their chords) */
+     {"x...........", 0, 0, "x...x...x...", 0, 0, "....x...x...", 0}, {0}, {0}, 0, 12},
+    {"JIG", 96, KD_HOP, 90, 102,                     /* 6/8, two long beats a bar */
+     {"x.....x.....", "......x.....", 0, "x.x.x.x.x.x.", 0, 0, 0, 0}, {0}, {0}, 0, 12},
 };
 
 /* the top row, tapped on and off: Felucca's performance effects (perform.c), and what the friend does meanwhile */
@@ -270,7 +284,8 @@ static const uint16_t KID_RAINBOW[7] = {
 #define KID_INK RGB(52, 26, 58)          /* outlines (the pictures' too) */
 #define KID_WHITE RGB(255, 255, 255)
 
-/* 5 x 7 capitals, digits 1, 3, 5 and 8, '#', '!' and '-': a row a byte, bit 4 the left column */
+/* 5 x 7 capitals, the digits, '#', '!', '-', '?', '.' and an apostrophe (an uploaded song's name): a row a byte,
+ * bit 4 the left column */
 static const uint8_t KID_FONT[][7] = {
     {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}, {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E},   /* A B */
     {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}, {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E},   /* C D */
@@ -290,26 +305,30 @@ static const uint8_t KID_FONT[][7] = {
     {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}, {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E},   /* 5 8 */
     {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}, {0x0E, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04},   /* - ? */
     {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}, {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},   /* 7 9 */
-    {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02},                                               /* 4 */
+    {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E},   /* 4 0 */
+    {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}, {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E},   /* 2 6 */
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C}, {0x0C, 0x0C, 0x04, 0x08, 0x00, 0x00, 0x00},   /* . ' */
 };
 static int32_t kid_glyph_of(char c)
 {
     if (c >= 'A' && c <= 'Z')
         return c - 'A';
-    return c == '1' ? 26 : c == '3' ? 27 : c == '#' ? 28 : c == '!' ? 29 : c == '5' ? 30 : c == '8' ? 31 : c == '-' ? 32 : c == '?' ? 33 : c == '7' ? 34 : c == '9' ? 35 : c == '4' ? 36 : -1;
+    return c == '1' ? 26 : c == '3' ? 27 : c == '#' ? 28 : c == '!' ? 29 : c == '5' ? 30 : c == '8' ? 31 : c == '-' ? 32 : c == '?' ? 33 : c == '7' ? 34 : c == '9' ? 35 : c == '4' ? 36 :
+           c == '0' ? 37 : c == '2' ? 38 : c == '6' ? 39 : c == '.' ? 40 : c == '\'' ? 41 : -1;
 }
 
 static const int8_t KID_SIN[32] = {0, 25, 49, 71, 90, 106, 117, 125, 127, 125, 117, 106, 90, 71, 49, 25,
                                    0, -25, -49, -71, -90, -106, -117, -125, -127, -125, -117, -106, -90, -71, -49, -25};
 
 enum { KH_NONE, KH_SIZE, KH_NIGHT, KH_ECHO, KH_WIGGLE, KH_SPEED, KH_CHORD, KH_SPARKLE, KH_BEAT, KH_VOLUME, KH_NEWSONG, KH_SONG,
-       KH_LOOK };
+       KH_LOOK, KH_SMK };
 enum { KB_NAME, KB_NOTE, KB_HINT, KB_CHORD };
 /* ALGORITHM: how the keys play (kid_mode_set). CHOIR: three friends sing a chord; STRUM: an Omnichord (seq.c
- * kb_strum_map); GUESS: an ear game; FOLLOW: songs to learn, the next key lit */
-enum { KM_ONE, KM_CHOIR, KM_STRUM, KM_ACCORD, KM_GUESS, KM_FOLLOW, KM_CHORDS, KM_COUNT };
+ * kb_strum_map); GUESS: an ear game; FOLLOW: songs to learn, the next key lit; LISTEN: the friend plays the song
+ * with a band, the keys lit along */
+enum { KM_ONE, KM_CHOIR, KM_STRUM, KM_ACCORD, KM_GUESS, KM_FOLLOW, KM_LISTEN, KM_CHORDS, KM_COUNT };
 static const char *const KID_MODE_NAME[KM_COUNT] = {"1 FRIEND", "3 FRIENDS", "STRUM", "ACCORDION", "GUESS", "FOLLOW",
-                                                    "CHORDS"};
+                                                    "LISTEN", "CHORDS"};
 #define KID_LESSON_LEN 4u                /* CHORDS: chords a lesson (kid_lesson_chord), a bar each with the beat */
 static uint32_t kid_lesson_chord(uint32_t lesson, uint32_t i, uint32_t *root, char *name, uint32_t cap);
 _Static_assert(KID_ICON_N == KM_COUNT, "a picture for each of ALGORITHM's modes (tools/gen_kid_art.py ICONS)");
@@ -341,6 +360,10 @@ static struct {
     uint32_t g_ms, g_yes_ms, g_try_ms;
     uint8_t f_song, f_pos;              /* FOLLOW: the song, the note she is on */
     uint32_t f_done_ms;
+    uint8_t s_band, s_song, s_was;      /* FOLLOW, LISTEN: the song's band is loaded, of song s_song; the transport ran */
+    uint8_t s_last, s_cur;              /* .. the ring's step seen last; LISTEN: the note playing (0xFF none) */
+    int32_t s_abs;                      /* .. the sixteenths played since PLAY (the step playing), -2 stopped */
+    uint32_t s_auto;                    /* .. start (or start again) at this time (fm1_ms | 1), 0 none */
     uint8_t c_lesson, c_pos, c_ok, c_beat;   /* CHORDS: the lesson, its chord, played this bar, the bass is the lesson's */
     uint32_t c_held, c_yes_ms;          /* .. the keys held when last looked, the last YES */
     int8_t oct;                         /* -2 .. 2: song.octave; the friend's size follows */
@@ -442,6 +465,7 @@ static const uint8_t *kid_row(uint32_t art, uint32_t ry)
 #define KID_OUTER_PC(now) (-1)
 #define KID_WIG kid.wiggle                     /* WIGGLE (the SMK: KNOB 4's and the mod wheel's) */
 #define KID_PRESET_TURN() panel_enc(EN_PRESET)
+#define KID_KEEP_BEAT() 0
 #endif
 
 static void kid_sound_to(track_t *t, uint32_t fr);
@@ -484,8 +508,31 @@ static void kid_knobs(void)                       /* the knobs' state into the f
             c->p[P_MUTE] = 0;
         }
         kb_accord_trk = apart ? 2u : 0u;
+        if (kid.mode == KM_LISTEN && !kw.on) {    /* LISTEN: the song on track 3 in the friend's sound (a drum friend:
+                                                   * the first friend that plays notes) */
+            track_t *c = &trk[2];
+            static const uint8_t SAME[] = {P_DLY, P_REV, P_LD_PIT, P_LRATE, P_LEVEL};
+            uint32_t fr = kid.fr, i;
+            while (KID_SOUND[fr % KID_N].eng == ENGI_DRUM)
+                fr = (fr + 1u) % KID_N;
+            if (kid.acc_fr != fr) {
+                kid_sound_to(c, fr);
+                kid.acc_fr = (uint8_t)fr;
+            }
+            if (fr == kid.fr)
+                for (i = 0; i < sizeof SAME; i++)
+                    c->p[SAME[i]] = t->p[SAME[i]];
+            c->p[P_VOICE] = V_POLY;
+            c->p[P_CHRD] = CH_OFF;
+            c->p[P_AMODE] = 0;
+            c->p[P_GLIDE] = 0;
+            c->p[P_MUTE] = 0;
+        }
     }
-    song.octave = kid.mode >= KM_GUESS || drum_track(t) ? 0 : kid.oct;   /* (GUESS, FOLLOW: the keys where the notes
+#if BOARD_SMK37
+    kid_smk_apply();
+#endif
+    song.octave = kid.mode >= KM_GUESS || drum_track(t) ? 0 : kid.oct;   /* (GUESS, FOLLOW, LISTEN: the keys where the notes
                                                   * are; a drum friend: each key always its drum, big or small) */
 }
 
@@ -522,41 +569,73 @@ static void kid_sound(void)
     kid.rev0 = (uint8_t)t->p[P_REV];
     kid.dly0 = (uint8_t)t->p[P_DLY];
     kid.voice0 = (uint8_t)t->p[P_VOICE];
+#if BOARD_SMK37
+    kid_smk_sound_base();
+#endif
     kid_knobs();
 }
 
-/* the beat: its drums into track 4 (DRUM), its bass line into track 2 (ANALOG SQR BASS), its tempo */
+/* a beat's drums into track 4 (DRUM), a bar of its steps */
+static void kid_drums_load(const kid_beat_t *b)
+{
+    track_t *t = &trk[3];
+    uint32_t i, l, len = b->len ? b->len : 16u;
+    if (t->eng_req != ENGI_DRUM)
+        set_engine_of(t, ENGI_DRUM);
+    track_defaults_steps(t);
+    t->p[P_SLEN] = (int16_t)len;
+    t->p[P_LEVEL] = b->dlvl;                      /* (the kit alone peaks about twice a friend) */
+    for (l = 0; l < NLANE; l++)
+        for (i = 0; b->lane[l] && i < len && b->lane[l][i]; i++)
+            if (b->lane[l][i] == 'x')
+                grid_hit(t, i, l, 1);
+}
+
+static void kid_bass_sound(uint32_t acid)         /* the bass sound (SQR BASS, or ACID) on track 2, when it changes */
+{
+    track_t *bt = &trk[1];
+    uint32_t i;
+    if (kid.bass_ready != 1u + acid) {
+        const engine_t *e = ENGINES[0];
+        uint32_t p = 0;
+        for (i = 0; i < e->npresets; i++)
+            if (str_eq(e->presets[preset_orig(e, i)].name, acid ? "ACID" : "SQR BASS"))
+                p = i;
+        set_engine_of(bt, 0);
+        apply_preset_to(bt, p);
+        kid.bass_ready = (uint8_t)(1u + acid);
+    }
+}
+
+static int kid_song_mode(void) { return (kid.mode == KM_FOLLOW || kid.mode == KM_LISTEN) && !kw.on; }
+static void kid_song_band(void);
+
+/* the beat: its drums into track 4 (DRUM), its bass line into track 2 (ANALOG SQR BASS), its tempo. FOLLOW and
+ * LISTEN: the song's band instead (kid_song_band) */
 static void kid_beat_load(void)
 {
     const kid_beat_t *b = &KID_BEATS[kid.beat % KB_COUNT];
     track_t *t = &trk[3], *bt = &trk[1];
     uint8_t note[16], flags[16];
-    uint32_t i, l;
-    if (t->eng_req != ENGI_DRUM)
-        set_engine_of(t, ENGI_DRUM);
+    uint32_t i;
+    if (kid_song_mode()) {
+        kid_song_band();
+        return;
+    }
+    if (kid.s_band) {                             /* (from a song's band: its melody off track 3, the ring's length) */
+        kid.s_band = 0;
+        kid.s_song = 0xFF;
+        track_defaults_steps(&trk[2]);
+        trk[2].p[P_SLEN] = 16;
+    }
     song.g[G_SWING] = kid.beat % KB_COUNT == KB_LOFI ? 30 : 0;   /* (LOFI: swung) */
-    track_defaults_steps(t);
-    t->p[P_SLEN] = 16;
-    t->p[P_LEVEL] = b->dlvl;                      /* (the kit alone peaks about twice a friend) */
-    for (l = 0; l < NLANE; l++)
-        for (i = 0; b->lane[l] && i < 16u && b->lane[l][i]; i++)
-            if (b->lane[l][i] == 'x')
-                grid_hit(t, i, l, 1);
+    kid_drums_load(b);
     if (kw.on) {                                  /* WRITE: the drums only (tracks 1 and 2 are the band's), and */
         t->p[P_MUTE] = !kw.beat;                  /* her song's tempo */
         return;
     }
     t->p[P_MUTE] = 0;
-    if (kid.bass_ready != 1u + b->acid) {         /* the bass sound (SQR BASS, or ACID), when it changes */
-        const engine_t *e = ENGINES[0];
-        uint32_t p = 0;
-        for (i = 0; i < e->npresets; i++)
-            if (str_eq(e->presets[preset_orig(e, i)].name, b->acid ? "ACID" : "SQR BASS"))
-                p = i;
-        set_engine_of(bt, 0);
-        apply_preset_to(bt, p);
-        kid.bass_ready = (uint8_t)(1u + b->acid);
-    }
+    kid_bass_sound(b->acid);
     for (i = 0; i < 16u; i++) {
         note[i] = b->bass[i] > 1u ? b->bass[i] : 0u;
         flags[i] = (uint8_t)((b->bass[i] == 1u ? 4u : 0u) | b->bfl[i]);   /* (1: a TIE, the note before held on) */
@@ -586,14 +665,20 @@ static void kid_beat_load(void)
     bt->p[P_GLIDE] = b->acid ? 26 : 0;             /* (ACID: its slides ~60 ms, as a 303's; in TIME mode, see KID_SOUND) */
     bt->p[P_GLMODE] = 1;
     song.g[G_BPM] = b->bpm;
+#if BOARD_SMK37
+    kid_smk_apply();
+#endif
 }
 
 static void kid_friend(uint32_t f)
 {
     kid.fr = (uint8_t)(f % KID_N);
+#if BOARD_SMK37
+    kid_smk_friend();
+#endif
     kid_sound();
     kid.scene = KID_SOUND[kid.fr].sky;
-    if (kid.beat != KID_SOUND[kid.fr].beat) {
+    if (!KID_KEEP_BEAT() && kid.beat != KID_SOUND[kid.fr].beat) {
         kid.beat = KID_SOUND[kid.fr].beat;
         kid_beat_load();
     }
@@ -648,6 +733,12 @@ static void kid_enter(void)
 {
     led_pos_init();
     song.sel = 0;
+#if BOARD_SMK37
+    kid_smk_enter();
+#endif
+#if KID_USONGS
+    ku_load();                                    /* (the uploaded songs' names and tempos) */
+#endif
     kid.ready = 1;
     kid.key = -1;
     kid.acc_fr = 0xFF;
@@ -663,9 +754,20 @@ static int autosave_boot(int allowed);           /* (project.c) */
  * writes: main.c skips autosave_poll while Rainbow mode is on) */
 static void kw_leave(void);
 static void kid_mode_set(uint32_t m);
+#if BOARD_SMK37
+static void snoop_enter(int from_kid);
+static void kid_reenter(void)
+{
+    kid.on = 1;
+    kid.ready = 0;
+}
+#endif
 
 static void kid_leave(void)
 {
+#if BOARD_SMK37
+    snoop_enter(1);
+#else
     if (kw.on)
         kw_leave();
     kid_mode_set(KM_ONE);                         /* (the keys back to their own notes: STRUM off) */
@@ -679,6 +781,7 @@ static void kid_leave(void)
     lcd_fill(0, 0, 240, 240, T_BG);
     ui.home = 1;
     ui.force = 1;
+#endif
 }
 
 /* ---------------------------------------------------------------- input */
@@ -970,6 +1073,10 @@ static void kw_enter(void)
     }
     kw.on = 1;
     kb_strum = kb_accord = 0;
+#if BOARD_SMK37
+    kid_smk_loop_stop(1);
+    kb_layer_trk = 0;
+#endif
     kid.acc_fr = 0xFF;                                            /* (track 3 is the band's now) */
     kw.col = -1;
     kw.sig = 0;
@@ -1048,34 +1155,482 @@ static void kw_clear(void)
 }
 
 /* ---------------------------------------------------------------- ALGORITHM: how the keys play */
-/* FOLLOW's songs (old ones, free to use), a note a letter and its octave; each fits the keys at OCT 0 (F3 .. G5) */
-typedef struct { const char *name, *notes; } kid_song_t;
+/* FOLLOW's and LISTEN's songs (old ones, free to use). Each note a letter, a # for a sharp, its octave, and its length:
+ * w a whole, h a half, q a quarter (or nothing), e an eighth, s a sixteenth, a . after it dotted; R a rest. Each fits
+ * the keys at OCT 0 (F3 .. G5). The chords: a bar each, two halves split by a / (the bass plays the root, then the
+ * root or the fifth). bar: sixteenths a bar (16: 4/4, 12: 3/4 or 6/8); pick: the sixteenths before the first full bar.
+ * The beat: KID_BEATS' drums at the song's tempo. tests/kid_songs_test.py checks every song adds up */
+typedef struct {
+    const char *name;
+    uint8_t bpm, beat, bar, pick;
+    const char *chords, *notes;
+} kid_song_t;
 static const kid_song_t KID_SONGS[] = {
-    {"TWINKLE", "C4 C4 G4 G4 A4 A4 G4 F4 F4 E4 E4 D4 D4 C4 G4 G4 F4 F4 E4 E4 D4 G4 G4 F4 F4 E4 E4 D4 "
-                "C4 C4 G4 G4 A4 A4 G4 F4 F4 E4 E4 D4 D4 C4"},
-    {"MARY", "E4 D4 C4 D4 E4 E4 E4 D4 D4 D4 E4 G4 G4 E4 D4 C4 D4 E4 E4 E4 E4 D4 D4 E4 D4 C4"},
-    {"HOT CROSS BUNS", "E4 D4 C4 E4 D4 C4 C4 C4 C4 C4 D4 D4 D4 D4 E4 D4 C4"},
-    {"ROW YOUR BOAT", "C4 C4 C4 D4 E4 E4 D4 E4 F4 G4 C5 C5 C5 G4 G4 G4 E4 E4 E4 C4 C4 C4 G4 F4 E4 D4 C4"},
-    {"OLD MACDONALD", "G4 G4 G4 D4 E4 E4 D4 B4 B4 A4 A4 G4 D4 G4 G4 G4 D4 E4 E4 D4 B4 B4 A4 A4 G4"},
-    {"FRERE JACQUES", "C4 D4 E4 C4 C4 D4 E4 C4 E4 F4 G4 E4 F4 G4 G4 A4 G4 F4 E4 C4 G4 A4 G4 F4 E4 C4 C4 G3 C4 C4 G3 C4"},
-    {"LONDON BRIDGE", "G4 A4 G4 F4 E4 F4 G4 D4 E4 F4 E4 F4 G4 G4 A4 G4 F4 E4 F4 G4 D4 G4 E4 C4"},
-    {"ODE TO JOY", "E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 E4 D4 D4 E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 D4 C4 C4"},
+    {"TWINKLE", 92, KB_LULLABY, 16, 0, "C F/C F/C G/C C/F C/G C/F C/G C F/C F/C G/C",
+     "C4 C4 G4 G4 A4 A4 G4h F4 F4 E4 E4 D4 D4 C4h G4 G4 F4 F4 E4 E4 D4h G4 G4 F4 F4 E4 E4 D4h "
+     "C4 C4 G4 G4 A4 A4 G4h F4 F4 E4 E4 D4 D4 C4h"},
+    {"MARY", 108, KB_DANCE, 16, 0, "C C G C C C G C",
+     "E4 D4 C4 D4 E4 E4 E4h D4 D4 D4h E4 G4 G4h E4 D4 C4 D4 E4 E4 E4 E4 D4 D4 E4 D4 C4w"},
+    {"HOT CROSS BUNS", 100, KB_MARCH, 16, 0, "C C C/G C",
+     "E4 D4 C4h E4 D4 C4h C4e C4e C4e C4e D4e D4e D4e D4e E4 D4 C4h"},
+    {"ROW YOUR BOAT", 96, KB_JIG, 12, 0, "C C C C C C G C",
+     "C4q. C4q. C4 D4e E4q. E4 D4e E4 F4e G4h. C5e C5e C5e G4e G4e G4e E4e E4e E4e C4e C4e C4e G4 F4e E4 D4e C4h."},
+    {"OLD MACDONALD", 112, KB_HOEDOWN, 16, 0, "G C/G G/D G G C/G G/D G",
+     "G4 G4 G4 D4 E4 E4 D4h B4 B4 A4 A4 G4h. D4 G4 G4 G4 D4 E4 E4 D4h B4 B4 A4 A4 G4w"},
+    {"FRERE JACQUES", 104, KB_DANCE, 16, 0, "C C C C C C C C",
+     "C4 D4 E4 C4 C4 D4 E4 C4 E4 F4 G4h E4 F4 G4h G4e A4e G4e F4e E4 C4 G4e A4e G4e F4e E4 C4 C4 G3 C4h C4 G3 C4h"},
+    {"LONDON BRIDGE", 112, KB_DANCE, 16, 0, "C C G C C C G C",
+     "G4q. A4e G4 F4 E4 F4 G4h D4 E4 F4h E4 F4 G4h G4q. A4e G4 F4 E4 F4 G4h D4h G4h E4h C4h"},
+    {"ODE TO JOY", 112, KB_ROCK, 16, 0, "C G C G C G C G/C",
+     "E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 E4q. D4e D4h E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 D4q. C4e C4h"},
+    {"JINGLE BELLS", 120, KB_TRAIN, 16, 0, "C C C C F C G G C C C C F C G C",
+     "E4 E4 E4h E4 E4 E4h E4 G4 C4q. D4e E4w F4 F4 F4q. F4e F4 E4 E4 E4e E4e E4 D4 D4 E4 D4h G4h "
+     "E4 E4 E4h E4 E4 E4h E4 G4 C4q. D4e E4w F4 F4 F4 F4 F4 E4 E4 E4e E4e G4 G4 F4 D4 C4w"},
+    {"WE WISH YOU", 126, KB_WALTZ, 12, 4, "C F D G E A F/G C",
+     "G4 C5 C5e D5e C5e B4e A4 A4 A4 D5 D5e E5e D5e C5e B4 G4 G4 E5 E5e F5e E5e D5e C5 A4 G4e G4e A4 D5 B4 C5h"},
+    {"DECK THE HALLS", 112, KB_DISCO, 16, 0, "C C G/C G/C C C G/C G/C G C/G D D/G C C F/C G/C",
+     "G4q. F4e E4 D4 C4 D4 E4 C4 D4e E4e F4e D4e E4q. D4e C4 B3 C4h "
+     "G4q. F4e E4 D4 C4 D4 E4 C4 D4e E4e F4e D4e E4q. D4e C4 B3 C4h "
+     "D4q. E4e F4 D4 E4q. F4e G4 D4 E4e F#4e G4 A4e B4e C5 B4 A4 G4h "
+     "G4q. F4e E4 D4 C4 D4 E4 C4 A4e A4e A4e A4e G4q. F4e E4 D4 C4h"},
+    {"SILENT NIGHT", 80, KB_WALTZ, 12, 0, "C C C C G G C C F F C C F F C C G G C C C G C",
+     "G4q. A4e G4 E4h. G4q. A4e G4 E4h. D5h D5 B4h. C5h C5 G4h. A4h A4 C5q. B4e A4 G4q. A4e G4 E4h. "
+     "A4h A4 C5q. B4e A4 G4q. A4e G4 E4h. D5h D5 F5q. D5e B4 C5h. E5h. C5q. G4e E4 G4q. F4e D4 C4h."},
+    {"HAPPY BIRTHDAY", 108, KB_WALTZ, 12, 4, "C G G C C F C/G C",
+     "G4e. G4s A4 G4 C5 B4h G4e. G4s A4 G4 D5 C5h G4e. G4s G5 E5 C5 B4 A4 F5e. F5s E5 C5 D5 C5h."},
+    /* RAINBOW37: more old ones, in C (the scores on their Wikipedia pages; FARMER IN THE DELL and THIS OLD MAN as sung in
+     * English; IF YOU'RE HAPPY's rests: clap clap) */
+    {"ITSY BITSY SPIDER", 112, KB_JIG, 12, 2, "C C G C C G G C C A A C C C G C",
+     "G3e C4 C4e C4 D4e E4q. E4 E4e D4 C4e D4 E4e C4h. E4q. E4 F4e G4q. G4q. F4 E4e F4 G4e E4h. "
+     "C4q. C4 D4e E4q. E4q. D4 C4e D4 E4e C4q. B3 B3e C4 C4e C4 D4e E4q. E4 E4e D4 C4e D4 E4e C4h."},
+    {"IF YOU'RE HAPPY", 132, KB_JIG, 12, 6, "C C G G G G C C F F C C G G C C",
+     "G3 G3e C4 C4e C4 C4e C4 C4e B3 C4e D4q. Rq. Rq. G3 G3e D4 D4e D4 D4e D4 D4e C4 D4e E4q. Rq. Rq. E4 E4e "
+     "F4 F4e F4 F4e A4 A4e F4 F4e E4 E4e E4 D4e C4 C4e E4 E4e D4 D4e D4 C4e B3 B3e A3 B3e C4q. Rq. Rq."},
+    {"HICKORY DICKORY", 96, KB_JIG, 12, 0, "C/G C C/G C C/G F/C G C",
+     "E4e F4e G4e G4e A4e B4e C5h Re G4e E4e F4e G4e G4e A4e B4e C5h Re G4e C5 C5e B4 B4e A4 A4e G4q. "
+     "G4e A4e G4e F4e E4e D4e C4h."},
+    {"POP GOES THE WEASEL", 120, KB_JIG, 12, 0, "C C G C C C F/G C",
+     "C4 C4e D4 D4e E4e G4e E4e C4q. C4 C4e D4 D4e E4q. C4e Rq C4 C4e D4 D4e E4e G4e E4e C4q. A4e Rq D4 F4e E4q. C4e Rq"},
+    {"BRAHMS LULLABY", 76, KB_WALTZ, 12, 4, "C C G G G G G C F C G C F C G C",
+     "E4e E4e G4q. E4e E4 G4 Rq E4e G4e C5 B4q. A4e A4 G4 D4e E4e F4 D4 D4e E4e F4 Rq D4e F4e B4e A4e G4 B4 "
+     "C5 Rq C4e C4e C5h A4e F4e G4h E4e C4e F4 G4 A4 G4h C4e C4e C5h A4e F4e G4h E4e C4e F4 E4 D4 C4h"},
+    {"ROCK-A-BYE BABY", 72, KB_JIG, 12, 0, "C C/G G F/C C C/G F/C G/C",
+     "E4e. G4s E5e D5 C5e E4e. G4s C5e B4q. F4e. G4s F5e E5 D5e D5e C5e A4e G4q. "
+     "E4e. G4s E5e D5 C5e E4e. G4s C5e B4q. G4e. C5s F5e E5 C5e D5e A4e B4e C5q."},
+    {"FARMER IN THE DELL", 120, KB_JIG, 12, 2, "C C C C C C C/G C",
+     "G3e C4 C4e C4 C4e C4q. Rq D4e E4 E4e E4 E4e E4q. Rq. G4q. G4 A4e G4 E4e C4 D4e E4 E4e D4 D4e C4q. Rq."},
+    {"THIS OLD MAN", 112, KB_MARCH, 16, 0, "C C F/C G C C/G G C",
+     "G4 E4 G4h G4 E4 G4h A4 G4 F4 E4 D4 E4 F4h E4e F4e G4 C4e C4e C4 C4e D4e E4e F4e G4h G4 D4 D4 F4 E4 D4 C4h"},
 };
 #define KID_NSONGS (sizeof KID_SONGS / sizeof KID_SONGS[0])
 
+/* a song, read once into note keys and times (ks_decode) */
+#define KS_MAXN 112u                    /* notes and rests a song at most */
+#define KS_MAXB 32u                     /* bars */
+#define KS_RING 64u                     /* the band's tracks 2 and 3: a ring of steps, written ahead (kid_song_tick) */
+#define KS_AHEAD 24u                    /* .. this many sixteenths ahead of the step playing */
+static struct {
+    uint8_t ok, i, n;
+    uint8_t key[KS_MAXN];               /* a note's key (0 .. 26), 0xFF a rest */
+    uint16_t at[KS_MAXN + 1u];          /* when each starts, sixteenths from the first; at[n] the end */
+    uint8_t ch[KS_MAXB][2];             /* each half bar's chord: its root's pitch class + 1, 0 none */
+} ks;
+static const uint8_t KS_PC[7] = {9, 11, 0, 2, 4, 5, 7};           /* A .. G */
+
+/* RAINBOW37: the songs uploaded from a .mid (web/songs.html; editor.c KSONG_*), after the old ones (f_song KID_NSONGS
+ * ..): KU_SLOTS records of KU_REC bytes, one flash object (storage.c OBJ_KSONGS; project.c ku_bank_*). A record:
+ *   0 'K', 1 'S', 2 its version (1), 3 bpm (40..240), 4 the beat (KB_*: a bar of `bar` steps), 5 bar (16 or 12),
+ *   6 pick (the sixteenths before the first full bar), 7 n (notes and rests, 1..KS_MAXN)
+ *   8..23   the name: A-Z 0-9 space ' - ! ? . # (kid_glyph_of; 0-padded, 15 at most)
+ *   24..87  KS_MAXB x 2: each half bar's chord root (pitch class + 1, 0 none), as ks.ch
+ *   88..311 n x 2: a note's key (0..26: F3..G5, 0xFF a rest), its length in sixteenths (1..255)
+ *   312..319 0. The song: at most KS_MAXB bars after the pickup, and a note in it */
+#if KID_USONGS
+#define KU_SLOTS 12u
+#define KU_REC 320u
+#define KU_NAME 16u
+#define KU_CH 24u
+#define KU_NOTE 88u
+static char ku_name[KU_SLOTS][KU_NAME];
+static kid_song_t ku_song[KU_SLOTS];            /* name 0: the slot is empty (chords / notes 0: in the flash) */
+static const uint8_t *ku_bank_read(uint32_t len);                                   /* (project.c) */
+static int ku_bank_write(uint32_t len, uint32_t off, const void *src, uint32_t n);
+#else
+#define KU_SLOTS 0u
+#endif
+#define KID_NALL (KID_NSONGS + KU_SLOTS)
+_Static_assert(KID_NALL < 64u, "a song's number in a uint8_t, and in 6 bits of the band's redraw signature (kid_band_setup)");
+
+#if KID_USONGS
+static int ku_char_ok(uint32_t c) { return c == ' ' || kid_glyph_of((char)c) >= 0; }   /* (what the band can write) */
+static int ku_valid(const uint8_t *r)                           /* a record that plays */
+{
+    uint32_t i, t = 0, any = 0, bl;
+    if (r[0] != 'K' || r[1] != 'S' || r[2] != 1u || r[3] < 40u || r[3] > 240u || (r[5] != 16u && r[5] != 12u) ||
+        r[4] >= KB_ALL || r[6] >= r[5] || !r[7] || r[7] > KS_MAXN || !r[8])
+        return 0;
+    bl = KID_BEATS[r[4]].len ? KID_BEATS[r[4]].len : 16u;
+    if (bl != r[5])
+        return 0;
+    for (i = 0; i < KU_NAME; i++)
+        if (r[8 + i] ? i == KU_NAME - 1u || !ku_char_ok(r[8 + i]) : 0)
+            return 0;
+    for (i = 0; i < 2u * KS_MAXB; i++)
+        if (r[KU_CH + i] > 12u)
+            return 0;
+    for (i = 0; i < r[7]; i++) {
+        const uint8_t *nt = r + KU_NOTE + 2u * i;
+        if ((nt[0] > 26u && nt[0] != 0xFFu) || !nt[1])
+            return 0;
+        any |= nt[0] != 0xFFu;
+        t += nt[1];
+    }
+    return any && t <= r[6] + KS_MAXB * r[5];
+}
+static void ku_slot_cache(uint32_t k, const uint8_t *r)          /* a slot's record (0: empty) -> ku_song[k] */
+{
+    kid_song_t *g = &ku_song[k];
+    uint32_t i;
+    g->name = 0;
+    if (!r || !ku_valid(r))
+        return;
+    for (i = 0; i < KU_NAME; i++)
+        ku_name[k][i] = (char)r[8 + i];
+    g->name = ku_name[k];
+    g->bpm = r[3];
+    g->beat = r[4];
+    g->bar = r[5];
+    g->pick = r[6];
+    g->chords = g->notes = 0;
+}
+static void ku_load(void)                                       /* every slot from the flash */
+{
+    const uint8_t *b = ku_bank_read(KU_SLOTS * KU_REC);
+    uint32_t k;
+    for (k = 0; k < KU_SLOTS; k++)
+        ku_slot_cache(k, b ? b + k * KU_REC : 0);
+}
+#endif
+
+static int kid_song_there(uint32_t si)                          /* an old song, or an uploaded one in its slot */
+{
+#if KID_USONGS
+    if (si >= KID_NSONGS && si < KID_NALL)
+        return ku_song[si - KID_NSONGS].name != 0;
+#endif
+    return si < KID_NSONGS;
+}
+static const kid_song_t *kid_song(uint32_t si)                  /* (an empty slot: TWINKLE, as ks_decode) */
+{
+#if KID_USONGS
+    if (kid_song_there(si) && si >= KID_NSONGS)
+        return &ku_song[si - KID_NSONGS];
+#endif
+    return &KID_SONGS[kid_song_there(si) ? si : 0u];
+}
+static uint32_t kid_song_next(uint32_t si)                      /* SEQ: the next song there is */
+{
+    uint32_t i;
+    for (i = 1; i <= KID_NALL; i++)
+        if (kid_song_there((si + i) % KID_NALL))
+            return (si + i) % KID_NALL;
+    return 0;
+}
+#if BOARD_SMK37
+static uint32_t kid_song_prev(uint32_t si)                      /* SMK-37 < / K5: previous song (wraps to uploaded ones) */
+{
+    uint32_t i;
+    for (i = 1; i <= KID_NALL; i++)
+        if (kid_song_there((si + KID_NALL - i) % KID_NALL))
+            return (si + KID_NALL - i) % KID_NALL;
+    return 0;
+}
+#endif
+
+static void ks_decode(uint32_t si)
+{
+    const kid_song_t *g;
+    const char *c;
+    uint32_t n = 0, t = 0, b;
+    si = kid_song_there(si) ? si : 0u;
+    if (ks.ok && ks.i == si)
+        return;
+    g = kid_song(si);
+#if KID_USONGS
+    if (si >= KID_NSONGS) {                                     /* an uploaded song: its record, from the flash */
+        const uint8_t *r = ku_bank_read(KU_SLOTS * KU_REC);
+        r = r ? r + (si - KID_NSONGS) * KU_REC : 0;
+        if (r && ku_valid(r)) {
+            for (n = 0; n < r[7]; n++) {
+                ks.key[n] = r[KU_NOTE + 2u * n];
+                ks.at[n] = (uint16_t)t;
+                t += r[KU_NOTE + 2u * n + 1u];
+            }
+            for (b = 0; b < KS_MAXB; b++) {
+                ks.ch[b][0] = r[KU_CH + 2u * b];
+                ks.ch[b][1] = r[KU_CH + 2u * b + 1u];
+            }
+        } else {                                                /* (gone from the flash meanwhile: a bar's rest) */
+            ks.key[n] = 0xFFu;
+            ks.at[n++] = 0;
+            t = g->bar;
+            for (b = 0; b < KS_MAXB; b++)
+                ks.ch[b][0] = ks.ch[b][1] = 0;
+        }
+        ks.at[n] = (uint16_t)t;
+        ks.n = (uint8_t)n;
+        ks.i = (uint8_t)si;
+        ks.ok = 1;
+        return;
+    }
+#endif
+    c = g->notes;
+    while (*c && n < KS_MAXN) {
+        uint32_t key = 0xFFu, d = 4;
+        if (*c >= 'A' && *c <= 'G') {
+            int32_t m = KS_PC[*c++ - 'A'];
+            if (*c == '#')
+                m++, c++;
+            if (*c >= '0' && *c <= '9')
+                m += 12 * (*c++ - '0' + 1);
+            key = m >= 53 && m <= 79 ? (uint32_t)(m - 53) : 0xFFu;
+        } else if (*c == 'R') {
+            c++;
+        } else {
+            c++;
+            continue;
+        }
+        d = *c == 'w' ? 16u : *c == 'h' ? 8u : *c == 'e' ? 2u : *c == 's' ? 1u : 4u;
+        if (*c == 'w' || *c == 'h' || *c == 'q' || *c == 'e' || *c == 's')
+            c++;
+        if (*c == '.')
+            d += d / 2u, c++;
+        ks.key[n] = (uint8_t)key;
+        ks.at[n++] = (uint16_t)t;
+        t += d;
+    }
+    ks.at[n] = (uint16_t)t;
+    ks.n = (uint8_t)n;
+    for (b = 0; b < KS_MAXB; b++)
+        ks.ch[b][0] = ks.ch[b][1] = 0;
+    for (c = g->chords, b = 0; *c && b < KS_MAXB;) {
+        uint32_t h;
+        if (*c == ' ') {
+            c++;
+            continue;
+        }
+        for (h = 0; h < 2u; h++) {
+            uint32_t r = KS_PC[(*c - 'A') % 7] + 12u + (c[1] == '#') - (c[1] == 'b');
+            ks.ch[b][h] = (uint8_t)(r % 12u + 1u);
+            while (*c && *c != ' ' && *c != '/')
+                c++;
+            if (*c == '/')
+                c++;
+            else
+                break;
+        }
+        if (!h)
+            ks.ch[b][1] = ks.ch[b][0];
+        b++;
+    }
+    ks.i = (uint8_t)si;
+    ks.ok = 1;
+}
+
+#if BOARD_SMK37
+static const kid_beat_t *kid_active_beat(void)
+{
+    uint32_t bi = kid_song_mode() ? kid_song(kid.f_song)->beat % KB_ALL : kid.beat % KB_COUNT;
+    return &KID_BEATS[bi];
+}
+#endif
+
+static uint32_t ks_nth(uint32_t i)                              /* the index of note i (rests not counted), n past the end */
+{
+    uint32_t j;
+    for (j = 0; j < ks.n; j++)
+        if (ks.key[j] != 0xFFu && !i--)
+            return j;
+    return ks.n;
+}
+
 static uint32_t kid_song_key(uint32_t song_i, uint32_t i)       /* note i of a song as a key (0 .. 26), 99 past its end */
 {
-    static const uint8_t PC[7] = {9, 11, 0, 2, 4, 5, 7};          /* A .. G */
-    const char *s = KID_SONGS[song_i % KID_NSONGS].notes;
-    while (*s) {
-        if (*s >= 'A' && *s <= 'G') {
-            if (!i--)
-                return (uint32_t)(12 * (s[1] - '0' + 1) + PC[*s - 'A']) - 53u;
-            s++;
-        }
-        s++;
+    uint32_t j;
+    ks_decode(song_i);
+    j = ks_nth(i);
+    return j < ks.n ? ks.key[j] : 99u;
+}
+
+/* LISTEN's time line: a bar of the drums to count in (the pickup at its end), the song, a bar's rest, and again. The
+ * song's time at step a (sixteenths since PLAY), -1 none */
+static int32_t ks_u(const kid_song_t *g, int32_t a)
+{
+    int32_t s0 = (int32_t)g->bar - (int32_t)g->pick, nb = ((int32_t)ks.at[ks.n] - (int32_t)g->pick + g->bar - 1) / g->bar, u;
+    if (a < s0)
+        return -1;
+    u = (a - s0) % ((nb + 1) * (int32_t)g->bar);
+    return u < (int32_t)ks.at[ks.n] ? u : -1;
+}
+
+static uint32_t ks_note_at(int32_t u)                           /* the note (or rest) sounding at song time u */
+{
+    uint32_t j;
+    for (j = 0; j + 1u < ks.n && (int32_t)ks.at[j + 1u] <= u; j++)
+        ;
+    return j;
+}
+
+static uint32_t ks_chord(const kid_song_t *g, int32_t u)        /* the chord at song time u (its root + 1), 0 none */
+{
+    uint32_t b, h;
+    if (u < (int32_t)g->pick)
+        return 0;
+    b = (uint32_t)(u - g->pick) / g->bar;
+    h = (uint32_t)(u - g->pick) % g->bar >= g->bar / 2u;
+    return b < KS_MAXB ? ks.ch[b][h] : 0u;
+}
+
+/* the song's band: its beat's drums (a bar long), the bass and (LISTEN) the friend's melody on rings of 64 steps that
+ * kid_song_tick writes ahead of the playing step. A new song brings its tempo */
+static void kid_song_band(void)
+{
+    const kid_song_t *g = kid_song(kid.f_song);
+    track_t *bt = &trk[1], *mt = &trk[2];
+    if (kid.s_band && kid.s_song == kid.f_song)                 /* (loaded already: the friend's sound only) */
+        return;
+    ks_decode(kid.f_song);
+    song.g[G_SWING] = 0;
+    kid_drums_load(&KID_BEATS[g->beat % KB_ALL]);
+    trk[3].p[P_MUTE] = 0;
+    kid_bass_sound(0);
+    track_defaults_steps(bt);
+    track_defaults_steps(mt);
+    bt->p[P_SLEN] = mt->p[P_SLEN] = (int16_t)KS_RING;
+    bt->p[P_SDIV] = mt->p[P_SDIV] = trk[3].p[P_SDIV];
+    bt->p[P_LEVEL] = KID_BEATS[g->beat % KB_ALL].blvl;
+    bt->p[P_GLIDE] = 0;
+    bt->p[P_GLMODE] = 1;
+    song.g[G_BPM] = g->bpm;
+    kid.c_beat = 0;
+    kid.s_band = 1;
+    kid.s_song = kid.f_song;
+    kid.s_cur = 0xFF;
+#if BOARD_SMK37
+    kid_smk_apply();
+#endif
+}
+
+static void ks_put(step_t *s, uint32_t time, uint32_t note, uint32_t vel)   /* a ring step (the ISR reads them) */
+{
+    fm1_irq_off();
+    s->note[0] = (uint8_t)(time == ST_REST ? 0u : note);
+    s->n = time == ST_REST ? 0u : 1u;
+    s->time = (uint8_t)time;
+    s->flags = 0;
+    s->vel = (uint8_t)(time == ST_NOTE ? vel : 0u);
+    s->hit = s->acc = 0;
+    s->probability = 0;
+    fm1_irq_on();
+}
+
+/* step a of the band: the bass on the chord's root at the bar's start, its root (a new chord) or fifth halfway (6/8: on
+ * the second beat), each held until just before the next; LISTEN: the song's note. FOLLOW's chord (fch, root + 1)
+ * is the one of the note she played last: the band waits for her */
+static void ks_step(const kid_song_t *g, int32_t a, uint32_t fch)
+{
+    uint32_t bar = g->bar, p = (uint32_t)a % bar, h2 = g->beat == KB_JIG ? 6u : 8u, hit = p < h2 ? 0u : h2;
+    uint32_t off = p - hit, span = (p < h2 ? h2 : bar) - hit, r, r0, time, note = 0;
+    step_t *bs = &trk[1].step[(uint32_t)a % KS_RING], *ms = &trk[2].step[(uint32_t)a % KS_RING];
+    if (kid.mode == KM_LISTEN) {
+        int32_t u = ks_u(g, a - (int32_t)off);
+        r = u >= 0 ? ks_chord(g, u) : 0u;
+        u = ks_u(g, a - (int32_t)p);
+        r0 = u >= 0 ? ks_chord(g, u) : 0u;
+    } else {
+        r = r0 = fch;
     }
-    return 99u;
+    time = !r ? ST_REST : !off ? ST_NOTE : off + 2u < span ? ST_TIE : ST_REST;
+    if (r)
+        note = 35u + r + (hit && r == r0 ? 7u : 0u);
+    ks_put(bs, time, note, 96);
+    time = ST_REST;
+    if (kid.mode == KM_LISTEN) {
+        int32_t u = ks_u(g, a);
+        if (u >= 0) {
+            uint32_t j = ks_note_at(u);
+            if (ks.key[j] != 0xFFu) {
+                time = u == (int32_t)ks.at[j] ? ST_NOTE : ST_TIE;
+                note = 53u + ks.key[j];
+            }
+        }
+    }
+    ks_put(ms, time, note, 100);
+}
+
+/* every frame in FOLLOW and LISTEN: start when asked (LISTEN, a new song), follow the playing step, write the band
+ * ahead of it; LISTEN: the note playing lights its key, shows its letter, goes on the staff, the friend hops; a
+ * party at the song's end */
+static void kid_song_tick(uint32_t now)
+{
+    const kid_song_t *g;
+    uint32_t fch = 0;
+    int32_t a;
+    if (!kid_song_mode() || !kid.s_band) {
+        kid.s_was = song.playing;
+        kid.s_auto = 0;
+        return;
+    }
+    g = kid_song(kid.s_song);
+    ks_decode(kid.s_song);
+    if (kid.s_auto && (now | 1u) - kid.s_auto < 0x80000000u && !transport_req) {
+        if (song.playing || chain_busy()) {
+            transport_req = 2;                                    /* (from the top: stopped first) */
+        } else {
+            transport_req = 1;
+            kid.s_auto = 0;
+            kid.play_ms = now;
+        }
+    }
+    if (song.playing && !kid.s_was) {
+        kid.s_abs = -1;
+        kid.s_last = KS_RING - 1u;                                /* (seq_start: every track on its last step) */
+        kid.s_cur = 0xFF;
+    }
+    kid.s_was = song.playing;
+    if (song.playing) {
+        uint32_t idx = trk[1].seq_idx % KS_RING;
+        kid.s_abs += (int32_t)((idx + KS_RING - kid.s_last) % KS_RING);
+        kid.s_last = (uint8_t)idx;
+    } else {
+        kid.s_abs = -2;                                           /* (ready from step 0) */
+        kid.s_cur = 0xFF;
+    }
+    if (kid.mode == KM_FOLLOW) {
+        uint32_t j = ks_nth(kid.f_pos ? kid.f_pos - 1u : 0u);
+        int32_t u = j < ks.n ? (int32_t)ks.at[j] : 0;
+        fch = ks_chord(g, u < (int32_t)g->pick ? (int32_t)g->pick : u);
+    }
+    for (a = kid.s_abs + 2; a <= kid.s_abs + (int32_t)KS_AHEAD; a++)   /* (the next step the ISR may read already) */
+        ks_step(g, a, fch);
+    if (kid.mode == KM_LISTEN && song.playing && kid.s_abs >= 0) {
+        int32_t u = ks_u(g, kid.s_abs);
+        uint32_t j = u >= 0 ? ks_note_at(u) : 0xFFu, k = j != 0xFFu ? ks.key[j] : 0xFFu;
+        if (j != kid.s_cur) {
+            if (j == 0xFFu && kid.s_cur != 0xFFu)                 /* the whole song: a party */
+                kid.party_ms = now | 1u;
+            if (k != 0xFFu && !fm1_in.notes) {
+                kid.hop_ms = now;
+                kid_staff_add(1u << k, now);
+                kid.st[kid.st_n - 1u].ms = (uint16_t)((ks.at[j + 1u] - ks.at[j]) * kid_beat_ms() / 4u);
+            }
+            kid.s_cur = (uint8_t)j;
+        }
+        if (k != 0xFFu && !fm1_in.notes) {                        /* (her own keys come first) */
+            kid.key = (int8_t)k;
+            kid.key_ms = now;
+        }
+    }
 }
 
 /* CHORDS (u/Yablan's idea): lessons of four chords, from first chords to lofi. A chord's keys light up and its name and
@@ -1092,6 +1647,28 @@ static const kid_lesson_t KID_LESSONS[] = {
                                                   * bass plays the root, as lofi keys do) */
 };
 #define KID_NLESSONS (sizeof KID_LESSONS / sizeof KID_LESSONS[0])
+#if BOARD_SMK37
+static void kid_browse_step(int32_t dir)
+{
+    if (kid.mode == KM_CHORDS && !kw.on) {
+        kid.c_lesson = (uint8_t)(((int32_t)kid.c_lesson + (dir > 0 ? 1 : (int32_t)KID_NLESSONS - 1)) % (int32_t)KID_NLESSONS);
+        kid.c_pos = kid.c_ok = 0;
+        kid.c_held = fm1_in.notes;
+        if (kid.c_beat)
+            kid_beat_load();
+        kid_hint(KH_SONG);
+    } else if (kid_song_mode()) {
+        kid.f_song = (uint8_t)(dir > 0 ? kid_song_next(kid.f_song) : kid_song_prev(kid.f_song));
+        kid.f_pos = 0;
+        kid.f_done_ms = 0;
+        kid.st_n = 0;
+        kid_beat_load();
+        if (song.playing || kid.mode == KM_LISTEN)
+            kid.s_auto = fm1_ms | 1u;
+        kid_hint(KH_SONG);
+    }
+}
+#endif
 
 /* chord i of a lesson: its keys (a bit a key), its root's pitch class, its name into name (the band's), 0 none */
 static uint32_t kid_lesson_chord(uint32_t lesson, uint32_t i, uint32_t *root, char *name, uint32_t cap)
@@ -1137,11 +1714,25 @@ static void kid_mode_set(uint32_t m)
     if (kid.mode == KM_GUESS && kid.g_state == KG_SING)
         kid_sing(kid.g_note, 0);
     kid.mode = (uint8_t)(m % KM_COUNT);
+#if BOARD_SMK37
+    if (kid.mode == KM_LISTEN || kid.mode == KM_FOLLOW || kid.mode == KM_GUESS)
+        kid_smk_loop_stop(kid.mode == KM_LISTEN || kid.mode == KM_FOLLOW);
+#endif
     kid.c_pos = kid.c_ok = 0;
     kid.c_held = fm1_in.notes;
     kid.c_yes_ms = 0;
-    if ((was == KM_CHORDS && kid.c_beat) || (kid.mode == KM_CHORDS && kid.beat == KB_LOFI && !kw.on))
-        kid_beat_load();                                          /* (CHORDS' bass: the lesson's roots, or back) */
+    if (was == KM_LISTEN && kid.mode != KM_LISTEN) {              /* (the song is LISTEN's: it stops with it) */
+        if (song.playing || chain_busy())
+            transport_req = 2;
+        track_defaults_steps(&trk[2]);
+    }
+    if ((was == KM_CHORDS && kid.c_beat) || (kid.mode == KM_CHORDS && kid.beat == KB_LOFI && !kw.on) || kid.s_band ||
+        kid_song_mode())
+        kid_beat_load();                                          /* (CHORDS' bass: the lesson's roots; FOLLOW and LISTEN:
+                                                                   * the song's band; or back) */
+    kid.s_auto = kid.mode == KM_LISTEN && was != KM_LISTEN && !kw.on ? (fm1_ms + 700u) | 1u : 0u;   /* (LISTEN plays by
+                                                                   * itself, from the top) */
+    kid.s_cur = 0xFF;
     if (kid.mode != KM_ACCORD && kid.arp > 1u)                    /* (SPARKLE ALL is ACCORDION's: elsewhere SPARKLE) */
         kid.arp = 1;
     kid.chord = kid.mode == KM_CHOIR;
@@ -1158,6 +1749,7 @@ static void kid_mode_set(uint32_t m)
 /* every frame: GUESS asks, listens and answers; FOLLOW moves on. lo: the lowest key pressed just now, -1 none */
 static void kid_game(int32_t lo)
 {
+    kid_song_tick(fm1_ms);
     uint32_t now = fm1_ms;
     if (kid.mode == KM_GUESS) {
         uint32_t pool = 2u + kid.g_level;
@@ -1245,6 +1837,8 @@ static int32_t kid_lit_key(uint32_t now)                         /* the key to l
 {
     if (kid.mode == KM_FOLLOW && !kid.f_done_ms)
         return (int32_t)kid_song_key(kid.f_song, kid.f_pos);
+    if (kid.mode == KM_LISTEN && song.playing && kid.s_cur != 0xFFu && kid.s_cur < ks.n && ks.key[kid.s_cur] != 0xFFu)
+        return ks.key[kid.s_cur];                                 /* (LISTEN: the note the friend plays) */
     if (kid.mode == KM_GUESS && kid.g_wrong >= 2u && (now / 250u) & 1u)
         return kid.g_target;
     return -1;
@@ -1306,6 +1900,11 @@ static void kid_input(void)
                 kid.g_ms = fm1_ms;
                 break;
             }
+#if BOARD_SMK37
+            if (!kw.on && kid_smk_play_press())
+                break;
+#endif
+            kid.s_auto = 0;
             if (song.playing || chain_busy()) {
                 transport_req = 2;
             } else {
@@ -1327,6 +1926,10 @@ static void kid_input(void)
             kid_hint(KH_SPARKLE);
             break;
         case B_SEQ:
+#if BOARD_SMK37
+            if (!kw.on)
+                kid_smk_seq_btn();
+#endif
             if (kid.mode == KM_CHORDS && !kw.on) {   /* CHORDS: the next lesson */
                 kid.c_lesson = (uint8_t)((kid.c_lesson + 1u) % KID_NLESSONS);
                 kid.c_pos = kid.c_ok = 0;
@@ -1336,11 +1939,14 @@ static void kid_input(void)
                 kid_hint(KH_SONG);
                 break;
             }
-            if (kid.mode == KM_FOLLOW && !kw.on) {   /* FOLLOW: the next song */
-                kid.f_song = (uint8_t)((kid.f_song + 1u) % KID_NSONGS);
+            if (kid_song_mode()) {                /* FOLLOW, LISTEN: the next song, its band (playing: from the top) */
+                kid.f_song = (uint8_t)kid_song_next(kid.f_song);
                 kid.f_pos = 0;
                 kid.f_done_ms = 0;
                 kid.st_n = 0;
+                kid_beat_load();
+                if (song.playing || kid.mode == KM_LISTEN)
+                    kid.s_auto = fm1_ms | 1u;
                 kid_hint(KH_SONG);
                 break;
             }
@@ -1362,6 +1968,10 @@ static void kid_input(void)
                 kw.clear_ms = fm1_ms | 1u;
                 break;
             }
+#if BOARD_SMK37
+            kid_smk_rec_press();
+            break;
+#endif
             kid.scene = (uint8_t)((kid.scene + 1u) % KS_COUNT);
             kid.full = 1;
             kid.party_ms = fm1_ms | 1u;
@@ -1930,6 +2540,11 @@ static uint32_t kid_play_band(uint32_t now)
         if (n >= 2u)
             return kid_chord_band(pcs, n);
     }
+    if (kid.mode == KM_LISTEN && !keyed) {                        /* LISTEN between its notes: the song's name */
+        const char *nm = kid_song(kid.f_song)->name;
+        return kid_band_word(nm, str_len(nm) * 24u - 4u <= 228u ? 4 : str_len(nm) * 18u - 3u <= 236u ? 3 : 2,
+                             RGB(150, 110, 230), 0x900u | (uint32_t)kid.f_song << 4);
+    }
     if (kid.mode == KM_FOLLOW && !keyed) {                        /* the next note: its letter, waiting */
         uint32_t nk = kid_song_key(kid.f_song, kid.f_pos), pc;
         if (kid.f_done_ms)
@@ -1999,7 +2614,7 @@ static uint32_t kid_band_setup(uint32_t now)
         kf.bg2 = kid_mix(kf.bg, RGB(0, 0, 0), 60u);
         sig = 0x400u | kid.fxk;
     } else if (kid.hint != KH_NONE && now - kid.hint_ms < 1500u) {
-        static const char *const WORD[] = {"", "", "DAY", "ECHO", "WIGGLE", "", "", "SPARKLE", "", "VOLUME", "", "", ""};
+        static const char *const WORD[] = {"", "", "DAY", "ECHO", "WIGGLE", "", "", "SPARKLE", "", "VOLUME", "", "", "", ""};
         int32_t v = 0;
         kf.band = KB_HINT;
         kf.txt = WORD[kid.hint];
@@ -2021,19 +2636,26 @@ static uint32_t kid_band_setup(uint32_t now)
         case KH_BEAT: kf.txt = KID_BEATS[kid.beat % KB_COUNT].name; v = -1; break;
         case KH_VOLUME: v = (int32_t)kid_vol_level(); break;
         case KH_SONG:
-            kf.txt = kid.mode == KM_CHORDS ? KID_LESSONS[kid.c_lesson % KID_NLESSONS].name : KID_SONGS[kid.f_song % KID_NSONGS].name;
+            kf.txt = kid.mode == KM_CHORDS ? KID_LESSONS[kid.c_lesson % KID_NLESSONS].name : kid_song(kid.f_song)->name;
             v = -1;
             break;
         case KH_LOOK: kf.txt = KID_VOL_BYTE & KID_HIDE_BIT ? "LOOK-ALIKES OFF" : "LOOK-ALIKES ON"; v = -1; break;
+#if BOARD_SMK37
+        case KH_SMK: kf.txt = ksmk.htxt; v = ksmk.hval; break;
+#endif
         default: break;
         }
         kf.meter = (int8_t)clamp(v, -1, 8);
-        kf.bt.sc = kid.hint == KH_LOOK ? 2 : 3;
+        kf.bt.sc = kid.hint == KH_LOOK || (kf.txt && str_len(kf.txt) * 18u - 3u > 236u) ? 2 : 3;   /* (a long name smaller) */
         kf.ink = KID_WHITE;
         kf.bg = RGB(150, 110, 230);
         kf.bg2 = RGB(120, 84, 200);
-        sig = 0x200u | (uint32_t)kid.hint << 4 | (uint32_t)(v + 1) << 12 | (uint32_t)kid.beat << 20 | (uint32_t)kid.f_song << 26 |
-              (uint32_t)kid.c_lesson << 29;
+        sig = 0x200u | (uint32_t)kid.hint << 4 | (uint32_t)(v + 1) << 12 | (uint32_t)kid.beat << 20 |   /* (the name shown: */
+              (uint32_t)(kid.mode == KM_CHORDS ? kid.c_lesson : kid.f_song) << 26;   /* the lesson's or the song's, < 64) */
+#if BOARD_SMK37
+        if (kid.hint == KH_SMK)
+            sig ^= (uint32_t)ksmk.hsig << 20 | (uint32_t)ksmk.layer_fr << 12;
+#endif
     } else {
         kf.band = KB_NAME;
         kf.txt = KID_NAME[kid_art(kid.fr)];
@@ -2050,7 +2672,24 @@ static uint32_t kid_band_setup(uint32_t now)
     kf.bt.x = (int16_t)((240 - (int32_t)w) / 2);
     if (kw.on && kf.band == KB_NAME)                      /* (WRITE: beside the friend) */
         kf.bt.x = (int16_t)(58 + (178 - (int32_t)w) / 2);
-    kf.bt.y = (int16_t)(kf.band == KB_NOTE ? KID_BAND_Y + 5 : KID_BAND_Y + ((kf.band == KB_HINT ? 40 : 56) - 7 * kf.bt.sc) / 2 + 2);
+    kf.bt.y = (int16_t)(kf.band == KB_NOTE ? KID_BAND_Y + 5 :
+                        KID_BAND_Y + ((kf.band == KB_HINT && kf.meter >= 0 ? 40 : 56) - 7 * kf.bt.sc) / 2 + 2);
+#if BOARD_SMK37
+    if (kf.band == KB_HINT && kid.hint == KH_SMK && ksmk.hlay) {   /* Layer 2 picker: its picture on the left, name on 2 lines */
+        int32_t sc2 = len <= 9u ? 3 : 2;
+        str_cpy(kf.l1, "LAYER 2", sizeof kf.l1);
+        str_cpy(kf.l2, kf.txt, sizeof kf.l2);
+        kf.bt.s = kf.l1;
+        kf.bt.sc = 2;
+        kf.bt.x = (int16_t)(58 + (178 - (int32_t)(7u * 12u - 2u)) / 2);
+        kf.bt.y = KID_BAND_Y + 10;
+        kf.bt2.s = kf.l2;
+        kf.bt2.sc = (int16_t)sc2;
+        kf.bt2.x = (int16_t)(58 + (178 - (int32_t)(len * 6u * (uint32_t)sc2 - (uint32_t)sc2)) / 2);
+        kf.bt2.y = KID_BAND_Y + 29;
+        return sig;
+    }
+#endif
     if (kf.bt.x < 4 && len < sizeof kf.l1) {              /* too wide even at 3: two lines, split at the middle space */
         uint32_t i, cut = 0;
         for (i = 0; i < len; i++)
@@ -2145,6 +2784,13 @@ static uint16_t kid_band_px(int32_t x, int32_t y)
         if (p >= 0)
             return (uint16_t)p;
     }
+#if BOARD_SMK37
+    if (kf.band == KB_HINT && kid.hint == KH_SMK && ksmk.hlay && x < 56 && y >= (int32_t)KID_BAND_Y + 5) {
+        int32_t p = kw_sprite(ksmk.layer_fr % KID_N, x - 4, y - ((int32_t)KID_BAND_Y + 6), 48);
+        if (p >= 0)
+            return (uint16_t)p;
+    }
+#endif
     k = kid_text_at(&kf.bt, x, y, kf.ol);
     if (!k && kf.bt2.sc)
         k = kid_text_at(&kf.bt2, x, y, kf.ol);
@@ -2796,6 +3442,10 @@ static void kid_paint(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
         return;
     w = (uint32_t)(x1 - x0);
     rows = CV_MAX / 2u / w;
+#if BOARD_SMK37
+    if (rows * w > 240u * 32u)                    /* strips of ~15 KB (~10 ms at 12 MHz): kid_pads between them */
+        rows = 240u * 32u / w;
+#endif
     lcd_sync();
     for (y = y0; y < y1; y += (int32_t)rows) {
         uint16_t *px = cv_px + buf * (CV_MAX / 2u), *p = px;
@@ -2814,6 +3464,9 @@ static void kid_paint(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
             for (x = x0; x < x1; x++)
                 *p++ = swap16(yy < (int32_t)KID_BAND_Y ? (kw.on ? kw_px(x, yy) : kid_view_px(x, yy)) : kid_band_px(x, yy));
         }
+#if BOARD_SMK37
+        kid_pads();                               /* (between two strips: a held key's pad within ~10 ms) */
+#endif
         lcd_blit((uint32_t)x0, (uint32_t)y, w, (uint32_t)n, px);
         buf ^= 1u;
     }
@@ -2951,6 +3604,42 @@ static void kid_draw(void)
     kid.by1 = (int16_t)y1;
 }
 
+#if KID_USONGS
+/* editor.c KSONG_PUT / KSONG_ERASE: slot k gets the record r (KU_REC bytes), or (r 0) is emptied. 0 ok, 1 invalid,
+ * 4 the flash failed. A new song is FOLLOW's and LISTEN's at once (LISTEN plays it from the top); an emptied one that
+ * was chosen gives way to TWINKLE */
+static uint32_t kid_usong_put(uint32_t k, const uint8_t *r)
+{
+    uint32_t si = KID_NSONGS + k, was = kid.f_song;
+    if (k >= KU_SLOTS || (r && !ku_valid(r)))
+        return 1;
+    ks.ok = 0;
+    if (ku_bank_write(KU_SLOTS * KU_REC, k * KU_REC, r, KU_REC)) {
+        ku_load();                                /* (whatever the flash holds now) */
+        return 4;
+    }
+    ku_slot_cache(k, r);
+    if (kid.s_song == si)
+        kid.s_song = 0xFF;                        /* (its band again) */
+    if (r)
+        kid.f_song = (uint8_t)si;
+    else if (kid.f_song == si)
+        kid.f_song = 0;
+    if (kid.f_song == was && !r)
+        return 0;
+    kid.f_pos = 0;
+    kid.f_done_ms = 0;
+    kid.st_n = 0;
+    if (kid.on && kid.ready && kid_song_mode()) {
+        kid_beat_load();
+        if (kid.mode == KM_LISTEN)
+            kid.s_auto = (fm1_ms + 700u) | 1u;
+        kid_hint(KH_SONG);
+    }
+    return 0;
+}
+#endif
+
 /* the main loop's frame (main.c, the browser's web_frame): 1 if Rainbow mode took it */
 static void settings_poll(void);                 /* (project.c) */
 
@@ -2969,8 +3658,14 @@ static int kid_frame(void)
     return 1;
 }
 #define KID_ON() (kid.on)
+#if BOARD_SMK37
+#define KID_PADS() do { if (kid.ready) kid_pads(); } while (0)   /* (main.c: the pads while the frame waits) */
+#else
+#define KID_PADS()
+#endif
 #else
 #define KID_ON() 0
+#define KID_PADS()
 static int kid_frame(void) { return 0; }
 static void kid_master(void) {}
 #endif

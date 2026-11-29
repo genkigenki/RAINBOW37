@@ -72,9 +72,12 @@ int main(void)
         check("storage.c: every object (A/B) in FL_DATA, no two share a sector", in_store && distinct);
         for (o = 0, distinct = 1; o < OBJ_COUNT; o++)
             for (c = 0; c < 2u; c++)
-                distinct &= st_sector(o, c) != ST_SMK_VBANK && st_sector(o, c) < 0xAF000u;
+                distinct &= st_sector(o, c) != ST_SMK_VBANK && (st_sector(o, c) < 0xAF000u || o == OBJ_KSONGS);
         check("FM6 voice bank 0xB0000: in FL_DATA, its own sector; objects below the owner tag 0xAF000",
               distinct && FL_STORE_OK(ST_SMK_VBANK, 0x1000u) && ST_SMK_VBANK == 0xB0000u);
+        check("RAINBOW37 uploaded songs (OBJ_KSONGS): 0xB1000 / 0xB2000, after the voice bank, in FL_DATA",
+              st_sector(OBJ_KSONGS, 0) == 0xB1000u && st_sector(OBJ_KSONGS, 1) == 0xB2000u &&
+              FL_GUARD(0xB1000u, 0x2000u));
     }
     check("storage.c: settings 0xAD000/0xAE000, projects from 0x9D000",
           st_sector(OBJ_SETTINGS, 0) == 0xAD000u && st_sector(OBJ_SETTINGS, 1) == 0xAE000u && st_sector(OBJ_PROJECT0, 0) == 0x9D000u);

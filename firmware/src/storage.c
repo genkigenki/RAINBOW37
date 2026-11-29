@@ -26,8 +26,17 @@
  * told apart by the commit record's type. The bank is only read, once, to move its patches into the user presets
  * (up_fm6.c upf_boot); the first write of the new object goes to the sector that does not hold the bank's newest
  * copy (st_save_to), so a power cut never loses both. */
+/* RAINBOW37: Rainbow mode's uploaded songs (kid.c KU_*, OBJ_KSONGS) need a place in the flash: the SMK-37's spare VM
+ * (0xB1000 / 0xB2000); the FM-1's map has none, so it has no uploaded songs (a host test may give it a place) */
+#ifndef KID_USONGS
+#define KID_USONGS BOARD_SMK37
+#endif
 enum { OBJ_SETTINGS, OBJ_PROJECT0, OBJ_UPRESET0 = OBJ_PROJECT0 + 4, OBJ_FM6BANK = OBJ_UPRESET0 + 2, OBJ_UPFM6,
-       OBJ_AUTOSAVE, OBJ_COUNT };
+       OBJ_AUTOSAVE,
+#if KID_USONGS
+       OBJ_KSONGS,
+#endif
+       OBJ_COUNT };
 
 typedef struct {
     uint32_t magic;
@@ -61,18 +70,26 @@ static uint32_t st_crc32(const void *p, uint32_t n)   /* zlib CRC-32, 4 bits per
  * A/B neighbours: projects 0x9D000..0xA4FFF, user preset banks 0xA5000..0xA8FFF, autosave 0xA9000 /
  * 0xAA000, the user presets' FM6 patches (OBJ_UPFM6, the pair of the retired OBJ_FM6BANK) 0xAB000 / 0xAC000,
  * settings 0xAD000 / 0xAE000; the store owner tag 0xAF000 (st_owner_check); 0xB0000 the FM6 voice bank of Felucca
- * 1.4.1 and later (unused here, cleared with the store); 0xB1000..0xBAFFF spare. Never near BTIF / USRTRIM (0xC0000..0xC1FFF) or key_mac
+ * 1.4.1 and later (unused here, cleared with the store); RAINBOW37: Rainbow mode's uploaded songs (OBJ_KSONGS) A 0xB1000,
+ * B 0xB2000, cleared with the store too; 0xB3000..0xBAFFF spare. Never near BTIF / USRTRIM (0xC0000..0xC1FFF) or key_mac
  * (0xFF000). The same places as the other ported Felucca-family firmwares use, so the owner tag sits at the
  * same offset in all of them. */
 #define ST_SMK_BASE 0x9D000u
 #define ST_SMK_PAIRS 9u
 #define ST_SMK_SECTORS (2u * ST_SMK_PAIRS)
 #define ST_SMK_VBANK 0xB0000u                  /* the FM6 voice bank of Felucca 1.4.1+ (one sector; not used here) */
-_Static_assert(OBJ_COUNT == 10u && OBJ_UPFM6 == OBJ_FM6BANK + 1u, "SMK store: a new object needs a place");
+#define ST_SMK_KSONGS 0xB1000u                 /* RAINBOW37: the uploaded songs, A/B (OBJ_KSONGS) */
+_Static_assert(OBJ_COUNT == 10u + KID_USONGS && OBJ_UPFM6 == OBJ_FM6BANK + 1u, "SMK store: a new object needs a place");
+_Static_assert(ST_SMK_KSONGS == ST_SMK_VBANK + ST_SECTOR && ST_SMK_KSONGS + 2u * ST_SECTOR <= 0xBB000u,
+               "SMK store: the uploaded songs after the voice bank, inside FL_DATA");
 _Static_assert(ST_SMK_BASE + ST_SMK_SECTORS * ST_SECTOR == 0xAF000u, "SMK store: the objects end at the owner tag");
 _Static_assert(ST_SMK_VBANK >= 0xAF000u + ST_SECTOR && ST_SMK_VBANK + ST_SECTOR <= 0xBB000u, "SMK store: past FL_DATA");
 static uint32_t st_sector(uint32_t obj, uint32_t copy)  /* flash offset of copy A (0) / B (1) */
 {
+#if KID_USONGS
+    if (obj == OBJ_KSONGS)
+        return ST_SMK_KSONGS + (copy & 1u) * ST_SECTOR;
+#endif
     static const uint8_t ORDER[OBJ_COUNT] = {
         [OBJ_PROJECT0] = 0, [OBJ_PROJECT0 + 1] = 1, [OBJ_PROJECT0 + 2] = 2, [OBJ_PROJECT0 + 3] = 3,
         [OBJ_UPRESET0] = 4, [OBJ_UPRESET0 + 1] = 5, [OBJ_AUTOSAVE] = 6, [OBJ_FM6BANK] = 7, [OBJ_UPFM6] = 7,
@@ -117,6 +134,10 @@ static void st_owner_check(void)
         for (s = 0; s < ST_SMK_SECTORS; s++)
             st_erase(ST_SMK_BASE + s * ST_SECTOR);
         st_erase(ST_SMK_VBANK);
+#if KID_USONGS
+        st_erase(ST_SMK_KSONGS);
+        st_erase(ST_SMK_KSONGS + ST_SECTOR);
+#endif
         st_owner_cleared = 1;
     }
     st_erase(ST_OWNER_OFF);
@@ -126,6 +147,13 @@ static void st_owner_check(void)
 static void st_owner_check(void) {}
 static uint32_t st_sector(uint32_t obj, uint32_t copy)  /* flash offset of copy A (0) / B (1) */
 {
+#if KID_USONGS
+#ifndef ST_FM1_KSONGS
+#error "KID_USONGS on the FM-1: give OBJ_KSONGS a place (ST_FM1_KSONGS, two sectors; host tests only)"
+#endif
+    if (obj == OBJ_KSONGS)
+        return ST_FM1_KSONGS + copy * ST_SECTOR;
+#endif
     if (obj == OBJ_SETTINGS)
         return 0xFC000u + copy * ST_SECTOR;
     if (obj == OBJ_FM6BANK || obj == OBJ_UPFM6)          /* (the same pair: see the flash map) */
@@ -197,10 +225,11 @@ static int st_load(uint32_t obj, void *dst, uint32_t max)
 }
 
 /* save into copy `to` (0 A, 1 B; -1: the one that is not the current copy, as st_save) */
+static int st_commit(uint32_t obj, uint32_t len, uint32_t to, uint32_t seq);
 static int st_save_to(uint32_t obj, const void *src, uint32_t len, int to)
 {
-    uint32_t seq, base, off;
-    int cur, rc;
+    uint32_t seq, off;
+    int cur;
     st_hdr_t h;
     if (obj >= OBJ_COUNT || len > ST_PAYLOAD_MAX || to > 1)
         return -1;
@@ -208,9 +237,17 @@ static int st_save_to(uint32_t obj, const void *src, uint32_t len, int to)
     seq = cur < 0 ? 0u : h.seq;
     if (to < 0)
         to = cur == 0 ? 1 : 0;                        /* write the other copy */
-    base = st_sector(obj, (uint32_t)to);
     for (off = 0; off < len; off++)
         st_buf[off] = ((const uint8_t *)src)[off];    /* the driver wants RAM sources */
+    return st_commit(obj, len, (uint32_t)to, seq);
+}
+
+/* st_buf's first len bytes -> copy `to`, as sequence seq + 1: the payload, then the commit record, then read back */
+static int st_commit(uint32_t obj, uint32_t len, uint32_t to, uint32_t seq)
+{
+    uint32_t base = st_sector(obj, to), off;
+    int rc;
+    st_hdr_t h;
     if ((rc = st_erase(base)) != 0)
         return rc;
     for (off = 0; off < len; off += 256u) {
@@ -238,3 +275,21 @@ static int st_save_to(uint32_t obj, const void *src, uint32_t len, int to)
 }
 
 static int st_save(uint32_t obj, const void *src, uint32_t len) { return st_save_to(obj, src, len, -1); }
+
+/* change n bytes at off of an object of len bytes (a bank of records) in place: the current copy (none, or another
+ * length: zeros) with src (0: zeros) over it, saved as the other copy. No second buffer: st_buf holds the object */
+static int st_save_part(uint32_t obj, uint32_t len, uint32_t off, const void *src, uint32_t n)
+{
+    st_hdr_t h;
+    uint32_t i;
+    int cur;
+    if (obj >= OBJ_COUNT || len > ST_PAYLOAD_MAX || off > len || n > len - off)
+        return -1;
+    cur = st_current(obj, &h);
+    if (cur < 0 || h.len != len)
+        for (i = 0; i < len; i++)
+            st_buf[i] = 0;
+    for (i = 0; i < n; i++)
+        st_buf[off + i] = src ? ((const uint8_t *)src)[i] : 0u;
+    return st_commit(obj, len, cur == 0 ? 1u : 0u, cur < 0 ? 0u : h.seq);
+}

@@ -18,7 +18,8 @@ enum { ED_INFO = 1, ED_GET, ED_SET, ED_DUMP, ED_DESC, ED_STEP_GET, ED_STEP_SET, 
        ED_TRACK, ED_TRACK_MIX, ED_TRACK_DUMP, ED_TRACK_STEP,                    /* v3: tracks */
        ED_TRACK_PARAM, ED_TRACK_CHANGED, ED_SONG,
        ED_UI_STATE, ED_UI_SET, ED_UI_PALETTES, ED_FAV_GET, ED_FAV_SET,
-       ED_MOTION = 64, ED_BACKUP_LIST, ED_BACKUP_GET, ED_BACKUP_PUT };                              /* v6: song chain */
+       ED_MOTION = 64, ED_BACKUP_LIST, ED_BACKUP_GET, ED_BACKUP_PUT,                              /* v6: song chain */
+       ED_KSONG_LIST = 96, ED_KSONG_PUT, ED_KSONG_ERASE };     /* RAINBOW37: Rainbow mode's uploaded songs (kid.c) */
 
 static uint8_t ed_out[600];
 static uint32_t ed_n;
@@ -419,7 +420,8 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
     const param_desc_t *d;
     if (!ed_args_ok(cmd, a, na))
         return;
-    if ((cmd >= ED_SMP_BEGIN && cmd <= ED_SMP_INFO) || (cmd >= ED_BACKUP_LIST && cmd <= ED_BACKUP_PUT))
+    if ((cmd >= ED_SMP_BEGIN && cmd <= ED_SMP_INFO) || (cmd >= ED_BACKUP_LIST && cmd <= ED_BACKUP_PUT) ||
+        (cmd >= ED_KSONG_PUT && cmd <= ED_KSONG_ERASE))
         autosave_hold();                                /* (a transfer: no autosave meanwhile, project.c) */
     ed_begin(cmd);
     if (ed_ui_handle(cmd, a, na)) { ed_send(); return; }
@@ -466,6 +468,9 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
         ed_b(0x4E); ed_b(1); ed_b(ED_MENU_N);   /* MENU settings: cmds 72, 73; the items MENU_DESC offers */
         ed_b(0x52); ed_b(1); ed_b(4);   /* RATCH: a step's ratchet (1..4 hits) after its chance */
         ed_b(0x4C); ed_b(1); ed_b(1);   /* 1.1 parameter locks: MOTION ops 5..7, the kinds after the records */
+#if KID_USONGS
+        ed_b(0x4B); ed_b(1); ed_b(KU_SLOTS);   /* RAINBOW37: Rainbow mode's uploaded songs, cmds 96..98 */
+#endif
         break;
     case ED_GET:
     case ED_SET:
@@ -827,6 +832,43 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
         ed_v(t->p[a[1]]);
         break;
     }
+#if KID_USONGS
+    case ED_KSONG_LIST:                                    /* -> slots, record bytes, per slot: used, bpm, bar, name */
+        if (na)
+            return;
+        ed_b(KU_SLOTS);
+        ed_b(KU_REC);
+        ed_b(KU_REC >> 7);
+        for (i = 0; i < KU_SLOTS; i++) {
+            const kid_song_t *g = &ku_song[i];
+            ed_b(g->name != 0);
+            ed_b(g->name ? g->bpm : 0u);
+            ed_b(g->name ? g->bar : 0u);
+            ed_str(g->name, KU_NAME - 1u);
+        }
+        break;
+    case ED_KSONG_PUT:                                     /* slot, pack7 record (KU_REC bytes) -> slot, rc */
+    case ED_KSONG_ERASE: {                                 /* slot -> slot, rc */
+        uint32_t rc;                                       /* 0 ok, 1 invalid, 2 no flash, 3 stop playback, 4 write */
+        if (!na || a[0] >= KU_SLOTS)
+            return;
+        if (cmd == ED_KSONG_PUT && ed_unpack7(a + 1, na - 1u, ed_smp_buf, sizeof ed_smp_buf) != KU_REC)
+            rc = 1;
+        else if (cmd == ED_KSONG_ERASE && na != 1u)
+            rc = 1;
+        else if (cmd == ED_KSONG_PUT && !ku_valid(ed_smp_buf))
+            rc = 1;
+        else if (!flash_ok)
+            rc = 2;
+        else if (ed_flash_stop())
+            rc = 3;
+        else
+            rc = kid_usong_put(a[0], cmd == ED_KSONG_PUT ? ed_smp_buf : 0);
+        ed_b(a[0]);
+        ed_b(rc);
+        break;
+    }
+#endif
     case ED_SONG: {
         uint32_t rc = 0, op;
         chain_config_t c;

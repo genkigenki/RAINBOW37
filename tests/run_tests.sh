@@ -343,9 +343,24 @@ run "regression: target cost of the render loops (pi32v2 disassembly)" python3 t
 
 run "installer CLI (fm1_install.py) against a simulated FM-1" python3 tests/install_test.py
 
+run "Rainbow mode's songs (kid.c KID_SONGS): notes on the keys, whole bars, a chord a bar, the old tunes kept" python3 tests/kid_songs_test.py
+cc -O2 -ffp-contract=off -w -Ibuild/gen -Ifirmware/src -o "$OUT/kid_listen_test" tests/kid_listen_test.c -lm
+run "Rainbow mode LISTEN and FOLLOW's band (the browser build, native): every step of every song, in time with the drums" "$OUT/kid_listen_test"
+cc -O2 -ffp-contract=off -w -DKID_USONGS=1 -DST_FM1_KSONGS=0xF0000u -Ibuild/gen -Ifirmware/src -o "$OUT/kid_usong_test" \
+    tests/kid_usong_test.c -lm
+run "Rainbow mode's uploaded songs (RAINBOW37, native): saved, played, kept, refused when broken, emptied, torn saves" "$OUT/kid_usong_test"
+cc -O2 -ffp-contract=off -w -DBOARD_SMK37=1 -DST_FM1_KSONGS=0xF0000u -Ibuild/gen -Ifirmware/src -o "$OUT/kid_smk_test" \
+    tests/kid_smk_test.c -lm
+run "Rainbow mode on SMK-37 (RAINBOW37, native): Sound Shaper, Band Mixer + Layer 2, SEQ REC live loop, KNOB BANK sky" "$OUT/kid_smk_test"
+
 if command -v node >/dev/null 2>&1; then
     run "web pages: editor protocol + samples, package builder, update protocol" node web/test_web.mjs
     run "web backup: capture, validation before writes, restore order" node web/test_backup.mjs
+    run "song uploader (web/kidsong.js): kid.c's songs back from a .mid, chords, limits, records, SysEx" node web/test_songs.mjs
+    run "song uploader page (web/songs.html) against a stand-in keyboard: drop, bars, key, connect, send, remove" \
+        node web/test_songs_page.mjs
+    run "jam recorder (web/kidjam.js + web/jam.html): WAV & SMF .mid encoders, round-trip to kidsong.js, USB audio + MIDI capture" \
+        node web/test_jam.mjs
 else
     echo "== skip web tests (no node)"
 fi

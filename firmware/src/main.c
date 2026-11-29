@@ -281,6 +281,11 @@ static void fm1_main(void)
         master_poll();
     }
     kb_boot_hold = 0;
+#if BOARD_SMK37 && FELUCCA_KID
+    if ((fm1_in.buttons >> panel.btn[B_SEQ]) & 1u)    /* SEQ held at power-on: boot straight into SNOOP37 Dad Mode */
+        snoop_enter(1);
+    else
+#endif
     lcd_fill(0, 0, 240, 240, T_BG);
     scrn.idle = fm1_ms;                        /* (MENU > SCREEN OFF: from here) */
 
@@ -361,7 +366,24 @@ static void fm1_main(void)
         felucca_dbg.page = ui.page;
         felucca_dbg.home = ui.home;
         felucca_dbg.stage = 1;
-        if (!kid_frame()) {                           /* Rainbow mode (kid.c) takes the frame while it is on */
+        if (!kid_frame() && !snoop_frame()) {         /* Rainbow mode (kid.c) or SNOOP37 Dad Mode (snoop_smk.c) */
+#if BOARD_SMK37 && FELUCCA_KID
+            {   /* Full Felucca: PATCH + BT held 1.5 s returns to SNOOP37 Dad Mode */
+                static uint32_t sn_t0;
+                uint32_t sn_both = (1u << panel.btn[B_HOME]) | (1u << panel.btn[B_SAVE]);
+                if ((fm1_in.buttons & sn_both) == sn_both) {
+                    if (!sn_t0)
+                        sn_t0 = fm1_ms | 1u;
+                    else if (fm1_ms - sn_t0 >= 1500u) {
+                        sn_t0 = 0;
+                        snoop_enter(0);
+                        continue;
+                    }
+                } else {
+                    sn_t0 = 0;
+                }
+            }
+#endif
             ui_input();
             settings_poll();                          /* queued settings save: only while stopped */
             autosave_poll();                          /* (1.2) the music, stopped and idle: project.c (not the toy's) */
@@ -371,6 +393,7 @@ static void fm1_main(void)
 #endif
             ui_leds();
 #if BOARD_SMK37
+            padled_flush();                           /* the pads' colours before the picture (it may take a while) */
             smk_faders();
 #endif
             ui_draw();
@@ -381,12 +404,14 @@ static void fm1_main(void)
 #endif
         felucca_dbg.stage = 9;
         while (fm1_ms - m < 15u) {                               /* ~60 UI frames/s at most */
-            if (!KID_ON())
+            if (!KID_ON() && !SNOOP_ON())
                 ui_input();
 #if BOARD_SMK37
             smk_wheels();                       /* (bends follow the wheel, not the screen) */
-            if (!KID_ON())
+            if (!KID_ON() && !SNOOP_ON())
                 smk_grid();
+            else if (KID_ON())
+                KID_PADS();                     /* (a key's pad lights now, not next frame) */
 #endif
 #if FELUCCA_OTA
             ed_service();                       /* editor replies without waiting for the next frame */

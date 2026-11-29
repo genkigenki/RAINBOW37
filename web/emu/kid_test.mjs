@@ -461,6 +461,20 @@ check("PLAY again stops it", ex.web_playing() === 0);
   check("a wrong key: nothing moves on", ((ex.web_lit_keys() >> 14) & 1) === 1);
   tapb(B.SEQ); render(200);
   check("SEQ: the next song (MARY starts on E)", ((ex.web_lit_keys() >> 11) & 1) === 1);
+  // LISTEN: the friend plays the song with its band (drums, a bass on its chords) by itself, each note's key lit; PLAY
+  // stops it (tests/kid_listen_test.c checks every step of every song)
+  algo(1);
+  let sung = false, litTune = false;
+  const MARY = (1 << 11) | (1 << 9) | (1 << 7) | (1 << 14);                // E D C G
+  for (let i = 0; i < 40; i++) {
+    render(100);
+    sung = sung || ex.web_voices(2) > 0;
+    litTune = litTune || ((ex.web_lit_keys() & MARY) !== 0 && (ex.web_lit_keys() & ~MARY & 0x7FFFFFF) === 0);
+  }
+  shot("listen");
+  check("LISTEN: the song plays by itself, the friend on track 3, its notes' keys lit", ex.web_playing() === 1 && sung && litTune);
+  tapb(B.PLAY); render(400);
+  check("LISTEN: PLAY stops it", ex.web_playing() === 0);
   // CHORDS (u/Yablan): a lesson's chord lights up with its name; exactly its keys say YES and light the next; four make
   // the loop; SEQ the next lesson; PLAY the LOFI beat, a bar a chord
   algo(1);
@@ -492,7 +506,7 @@ check("PLAY again stops it", ex.web_playing() === 0);
   check("..played in its bar: YES!", seen && bandHas(col(56, 170, 80)));
   ex.web_keys(0);
   tapb(B.PLAY); render(400);
-  algo(-1); algo(-1); algo(-1); algo(-1); algo(-1); algo(-1); render(1500);
+  algo(-1); algo(-1); algo(-1); algo(-1); algo(-1); algo(-1); algo(-1); render(1500);
 }
 
 // WRITE (SAVE): her own song. A key writes a note (a friend in a ball of the note's color) and the column moves on, the

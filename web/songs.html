@@ -1,0 +1,328 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only
+     RAINBOW37: the song uploader. A .mid file becomes a song in one of the keyboard's song slots, for Rainbow mode's
+     FOLLOW (play it, a key at a time) and LISTEN (hear it, with the band). The conversion: kidsong.js. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rainbow songs</title>
+<style>
+  :root { --bg: #fff; --fg: #000; --dim: #777; --line: #ddd; --warn: #a15c00; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #000; --fg: #fff; --dim: #888; --line: #333; --warn: #f0b060; }
+  }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 48px 16px; }
+  h1 { font-size: 24px; font-weight: 600; margin: 0 0 24px; }
+  h2 { font-size: 17px; font-weight: 600; margin: 32px 0 12px; }
+  p { margin: 0 0 16px; }
+  button { font: inherit; background: var(--fg); color: var(--bg); border: 0; padding: 8px 20px; cursor: pointer; }
+  button.quiet { background: none; color: var(--fg); border: 1px solid var(--line); padding: 4px 12px; font-size: 14px; }
+  button:disabled { opacity: .3; cursor: default; }
+  input, select { font: inherit; font-size: 15px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); padding: 4px 6px; }
+  input[type=number] { width: 4.5em; }
+  .small { color: var(--dim); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; align-items: center; margin-bottom: 16px; }
+  .grid label { color: var(--dim); font-size: 14px; }
+  #drop { border: 1px dashed var(--line); padding: 24px; text-align: center; color: var(--dim); }
+  #drop.over { border-color: var(--fg); color: var(--fg); }
+  canvas { width: 100%; height: 220px; display: block; border: 1px solid var(--line); margin: 8px 0 12px; }
+  #warn { color: var(--warn); font-size: 14px; padding-left: 18px; margin: 0 0 16px; }
+  #slots { width: 100%; border-collapse: collapse; font-size: 15px; margin-bottom: 16px; }
+  #slots td { border-top: 1px solid var(--line); padding: 4px 6px; }
+  #slots td.n { color: var(--dim); width: 2.5em; }
+  #status { min-height: 1.6em; }
+  pre { color: var(--dim); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Songs for Rainbow mode</h1>
+  <p>Turn a MIDI file (.mid) into a song your child can play on the keyboard, a key at a time
+    (<b>FOLLOW</b>), or listen to with drums and bass (<b>LISTEN</b>). The keyboard keeps 12 of them.</p>
+  <p class="small">Use Chrome or Edge, with the keyboard plugged into this computer's USB. The file stays on this
+    computer: it only goes to your keyboard. Use files you are allowed to use; songs you send stay on your keyboard.</p>
+
+  <h2>1. A MIDI file</h2>
+  <div id="drop">Drop a .mid file here, or <label style="text-decoration:underline;cursor:pointer">choose one<input id="file" type="file" accept=".mid,.midi,.kar,.rmi,audio/midi" hidden></label></div>
+  <p id="ferr" class="small" style="color:var(--warn)"></p>
+
+  <section id="edit" hidden>
+    <h2>2. The song</h2>
+    <div class="grid">
+      <label for="part">Tune</label><select id="part"></select>
+      <label for="from">Bars</label>
+      <span><input id="from" type="number" min="1" value="1"> to <input id="to" type="number" min="1" value="1">
+        <span id="barinfo" class="small"></span></span>
+      <label for="name">Name</label><input id="name" maxlength="15" style="text-transform:uppercase;width:12em">
+      <label for="bpm">Tempo</label><span><input id="bpm" type="number" min="40" max="240"> <span id="bpminfo" class="small"></span></span>
+      <label for="beat">Drums</label><select id="beat"></select>
+      <label for="tr">Key</label><select id="tr"></select>
+      <label for="legato">Notes</label><label style="color:inherit"><input id="legato" type="checkbox" checked> join notes let go early (no tiny rests)</label>
+    </div>
+    <canvas id="roll" width="1300" height="440"></canvas>
+    <p><button id="play" class="quiet">▶ Hear it</button> <span id="sum" class="small"></span></p>
+    <ul id="warn"></ul>
+    <details><summary class="small">The song as notes</summary><pre id="text"></pre></details>
+
+    <h2>3. The keyboard</h2>
+    <p><button id="conn">Connect the keyboard</button> <span id="cstat" class="small"></span></p>
+    <div id="dev" hidden>
+      <table id="slots"></table>
+      <p><button id="send" disabled>Send to the keyboard</button></p>
+    </div>
+    <p id="status"></p>
+    <p class="small" id="after" hidden>On the keyboard: turn <b>ALGORITHM</b> to <b>LISTEN</b> to hear it, or to <b>FOLLOW</b>
+      to play it (PLAY adds the band). <b>SEQ</b> picks the next song; your songs come after the built-in ones.</p>
+  </section>
+  <p class="small">RAINBOW37, Rainbow mode for the SMK-37 (GPL-3.0). Needs the RAINBOW37 firmware with song slots;
+    <a href="../jam/" style="color:inherit">jam recorder</a> · <a href="../installer/" style="color:inherit">the installer</a>.</p>
+</main>
+<script type="module">
+import * as K from "./kidsong.js";
+const $ = (id) => document.getElementById(id);
+let midi = null, all = [], cur = null, fileName = "";
+
+// ------------------------------------------------------------------------------------------------- the file ---
+async function load(file) {
+  $("ferr").textContent = "";
+  try {
+    midi = K.parseMidi(new Uint8Array(await file.arrayBuffer()));
+    all = K.parts(midi);
+    if (!all.length) throw new Error("There are no notes in this file (other than drums).");
+  } catch (e) { $("ferr").textContent = e.message; $("edit").hidden = true; return; }
+  fileName = file.name.replace(/\.(mid|midi|kar|rmi)$/i, "");
+  $("part").innerHTML = all.map((p, i) => `<option value="${i}">${esc(p.label)}: ${p.n} notes${p.poly > 0.3 ? ", chords" : ""}</option>`).join("");
+  const first = K.convert(midi, { part: all[0], name: midi.title || fileName });
+  $("name").value = first.song.name;
+  $("bpm").value = first.song.bpm;
+  $("bpminfo").textContent = `the file: ${first.info.fileBpm}`;
+  $("tr").innerHTML = [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((t) =>
+    `<option value="${t}"${t ? "" : " selected"}>${t ? (t > 0 ? "+" : "") + t + " semitone" + (Math.abs(t) > 1 ? "s" : "") : "as written"}</option>`).join("");
+  setBars(first);
+  fillBeats(first.song);
+  $("edit").hidden = false;
+  update();
+}
+function setBars(r) {
+  $("from").value = r.info.startBar + 1;
+  $("to").value = r.info.endBar;
+  $("from").max = $("to").max = r.info.lastBar;
+}
+function fillBeats(song) {
+  const keep = +$("beat").value;
+  $("beat").innerHTML = K.BEATS.map(([n, l], i) => (l === song.bar ? `<option value="${i}">${n}</option>` : "")).join("");
+  $("beat").value = K.BEATS[keep] && K.BEATS[keep][1] === song.bar && $("beat").dataset.bar == song.bar ? keep : song.beat;
+  $("beat").dataset.bar = song.bar;
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+function update() {
+  if (!midi) return;
+  stop();
+  const from = Math.max(1, +$("from").value || 1), to = Math.max(from, +$("to").value || from);
+  try {
+    const r = K.convert(midi, { part: all[+$("part").value], startBar: from - 1, bars: to - from + 1, name: $("name").value || fileName,
+      bpm: +$("bpm").value, beat: +$("beat").value, transpose: +$("tr").value, legato: $("legato").checked });
+    cur = r;
+    fillBeats(r.song);
+    r.song.beat = +$("beat").value;
+    $("ferr").textContent = "";
+  } catch (e) { cur = null; $("ferr").textContent = e.message; }
+  draw();
+  if (!cur) { $("send").disabled = true; return; }
+  const s = cur.song, why = K.validRecord(K.encodeRecord(s));
+  $("barinfo").textContent = `of ${cur.info.lastBar} (${cur.info.sig})`;
+  $("sum").textContent = `${s.notes.filter(([k]) => k !== K.REST).length} notes, ${s.chords.length} bars${s.pick ? " and a pickup" : ""}, ${K.BEATS[s.beat][0].toLowerCase()} at ${s.bpm}`;
+  $("warn").innerHTML = [...cur.warnings, ...why.map((w) => "Not sendable: " + w)].map((w) => `<li>${esc(w)}</li>`).join("");
+  const t = K.songText(s);
+  $("text").textContent = `{"${s.name}", ${s.bpm}, KB_${K.BEATS[s.beat][0].replace(" ", "")}, ${s.bar}, ${s.pick}, "${t.chords}",\n "${t.notes}"}`;
+  $("send").disabled = !!why.length || !dev;
+}
+for (const id of ["part", "beat", "tr", "legato"]) $(id).addEventListener("change", () => { if (id === "part") resetBars(); update(); });
+for (const id of ["from", "to", "bpm", "name"]) $(id).addEventListener("input", update);
+function resetBars() {
+  const r = K.convert(midi, { part: all[+$("part").value] });
+  setBars(r);
+}
+
+// ----------------------------------------------------------------------------------------- the picture ---
+const roll = $("roll"), g = roll.getContext("2d");
+let head = -1;
+function draw() {
+  const W = roll.width, H = roll.height, css = getComputedStyle(document.documentElement);
+  const fg = css.getPropertyValue("--fg").trim(), dim = css.getPropertyValue("--dim").trim(), line = css.getPropertyValue("--line").trim();
+  g.clearRect(0, 0, W, H);
+  if (!cur) return;
+  const s = cur.song, total = s.pick + Math.max(1, s.chords.length) * s.bar, top = 40, rowH = (H - top - 10) / 27;
+  const x = (st) => 10 + ((W - 20) * st) / total;
+  g.fillStyle = line;
+  for (let k = 0; k < 27; k++) if ([1, 3, 6, 8, 10].includes((k + K.KEY_LO) % 12)) g.fillRect(10, top + (26 - k) * rowH, W - 20, rowH);
+  g.font = "22px -apple-system, sans-serif";
+  g.textBaseline = "middle";
+  for (let b = 0; b <= s.chords.length; b++) {
+    const st = s.pick + b * s.bar;
+    g.fillStyle = dim;
+    g.fillRect(x(st), top - 6, 2, H - top);
+    if (b < s.chords.length) {
+      const [c1, c2] = s.chords[b], nm = (r) => (r ? ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][r - 1] : "");
+      g.fillStyle = fg;
+      g.fillText(nm(c1), x(st) + 6, 18);
+      if (c2 !== c1) g.fillText(nm(c2), x(st + s.bar / 2) + 6, 18);
+    }
+  }
+  let t = 0;
+  const hue = (k) => `hsl(${(((k + K.KEY_LO) % 12) * 30) | 0} 75% 50%)`;   // (a note's colour: as the pads, roughly)
+  for (const [k, l] of s.notes) {
+    if (k !== K.REST) {
+      g.fillStyle = hue(k);
+      g.fillRect(x(t) + 1, top + (26 - k) * rowH + 1, Math.max(3, x(t + l) - x(t) - 2), rowH - 2);
+    }
+    t += l;
+  }
+  if (head >= 0) { g.fillStyle = fg; g.fillRect(x(head), top - 6, 3, H - top); }
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+
+// ------------------------------------------------------------------------------------- hearing it ---
+let ac = null, playing = null;
+function stop() {
+  if (!playing) return;
+  playing.nodes.forEach((n) => { try { n.stop(); } catch (_) { /* (done) */ } });
+  cancelAnimationFrame(playing.raf);
+  playing = null;
+  head = -1;
+  $("play").textContent = "▶ Hear it";
+  draw();
+}
+function tone(type, f, t, d, v, nodes) {
+  const o = ac.createOscillator(), e = ac.createGain();
+  o.type = type; o.frequency.value = f;
+  e.gain.setValueAtTime(0, t);
+  e.gain.linearRampToValueAtTime(v, t + 0.01);
+  e.gain.setTargetAtTime(0, t + Math.max(0.02, d - 0.03), 0.03);
+  o.connect(e).connect(ac.destination);
+  o.start(t); o.stop(t + d + 0.2);
+  nodes.push(o);
+}
+$("play").addEventListener("click", () => {
+  if (playing) { stop(); return; }
+  if (!cur) return;
+  ac ||= new AudioContext();
+  const s = cur.song, sd = 60 / s.bpm / 4, t0 = ac.currentTime + 0.15, nodes = [], beat = K.BEATS[s.beat][0] === "JIG" ? 6 : 4;
+  const hz = (m) => 440 * 2 ** ((m - 69) / 12);
+  let t = 0;
+  for (const [k, l] of s.notes) { if (k !== K.REST) tone("triangle", hz(k + K.KEY_LO), t0 + t * sd, l * sd, 0.25, nodes); t += l; }
+  const end = t;
+  s.chords.forEach(([a, b], i) => {
+    const st = s.pick + i * s.bar;
+    if (a) tone("sine", hz(35 + a), t0 + st * sd, (s.bar / 2) * sd, 0.35, nodes);
+    const r2 = b !== a ? b : a ? ((a - 1 + 7) % 12) + 1 : 0;           // (the firmware's bass: root, then the new root or the fifth)
+    if (r2) tone("sine", hz(35 + r2 + (b === a && r2 < a ? 12 : 0)), t0 + (st + s.bar / 2) * sd, (s.bar / 2) * sd, 0.3, nodes);
+  });
+  for (let st = s.pick ? s.pick % beat : 0; st < end; st += beat)            // a click a beat
+    tone("square", (st - s.pick) % s.bar === 0 ? 1800 : 1200, t0 + st * sd, 0.02, 0.05, nodes);
+  playing = { nodes, raf: 0 };
+  $("play").textContent = "■ Stop";
+  const frame = () => {
+    if (!playing) return;
+    head = (ac.currentTime - t0) / sd;
+    if (head > end + 2) { stop(); return; }
+    draw();
+    playing.raf = requestAnimationFrame(frame);
+  };
+  frame();
+});
+
+// ------------------------------------------------------------------------------------- the keyboard ---
+const PORT_RE = /fm-1|smk|elite|mke-p37|starry|felucca|rainbow|composite|usb-midi/i;   // (as fm1ota.js: no other gear)
+const portBase = (n) => n.replace(/^MIDI(?:IN|OUT)(\d*) \((.*)\)$/i, "$2 $1").replace(/[ -](?:in|out|input|output)$/i, "").trim().toLowerCase();
+let dev = null, slots = [], pick = -1;
+function request(link, bytes, cmd, ms) {
+  return new Promise((res) => {
+    const tm = setTimeout(() => { link.input.onmidimessage = null; res(null); }, ms);
+    link.input.onmidimessage = (ev) => {
+      const m = Array.from(ev.data);
+      if (m[0] === 0xF0 && m[1] === 0x7D && m[2] === 0x46 && m[3] === 0x4C && m[4] === cmd) {
+        clearTimeout(tm); link.input.onmidimessage = null; res(m);
+      }
+    };
+    try { link.output.send(bytes); } catch (_) { clearTimeout(tm); res(null); }
+  });
+}
+async function connect() {
+  $("cstat").textContent = "looking for the keyboard…";
+  if (!navigator.requestMIDIAccess) { $("cstat").textContent = "This browser has no Web MIDI: use Chrome or Edge."; return; }
+  let access;
+  try { access = await navigator.requestMIDIAccess({ sysex: true }); } catch (_) { $("cstat").textContent = "MIDI access was not allowed (the browser asks once: allow it, then try again)."; return; }
+  const outs = [...access.outputs.values()];
+  let old = "";
+  dev = null;
+  for (const input of access.inputs.values()) {
+    if (!PORT_RE.test(input.name || "")) continue;
+    const output = outs.find((o) => o.name === input.name) || outs.find((o) => portBase(o.name || "") === portBase(input.name || ""));
+    if (!output) continue;
+    try { await input.open(); await output.open(); } catch (_) { continue; }
+    const link = { input, output };
+    const r = await request(link, K.msgInfo(), K.CMD.INFO, 800), info = r && K.parseInfo(r);
+    if (info && info.slots) { dev = { ...link, info }; break; }
+    if (info) old = info.version;
+  }
+  if (!dev) {
+    $("cstat").textContent = old ? `The keyboard runs ${old}, without song slots: install the RAINBOW37 firmware first.`
+      : "No keyboard found. Plug it in (USB, straight to the computer), close other pages that use it, and try again.";
+    $("dev").hidden = true;
+    update();
+    return;
+  }
+  $("cstat").textContent = `connected: ${dev.info.version}`;
+  await refresh();
+}
+async function refresh() {
+  const r = await request(dev, K.msgList(), K.CMD.LIST, 1500), l = r && K.parseList(r);
+  if (!l) { $("cstat").textContent = "The keyboard did not answer."; dev = null; $("dev").hidden = true; update(); return; }
+  slots = l.slots;
+  if (pick < 0 || pick >= slots.length) {
+    const same = cur && slots.find((s) => s.used && s.name === cur.song.name), empty = slots.find((s) => !s.used);
+    pick = same ? same.slot : empty ? empty.slot : 0;
+  }
+  $("slots").innerHTML = slots.map((s) => `<tr><td class="n"><label><input type="radio" name="slot" value="${s.slot}"${s.slot === pick ? " checked" : ""}> ${s.slot + 1}</label></td>
+    <td>${s.used ? esc(s.name) + ` <span class="small">${s.bpm} bpm, ${s.bar === 12 ? "3/4" : "4/4"}</span>` : '<span class="small">empty</span>'}</td>
+    <td style="text-align:right">${s.used ? `<button class="quiet" data-erase="${s.slot}">Remove</button>` : ""}</td></tr>`).join("");
+  $("dev").hidden = false;
+  update();
+}
+$("slots").addEventListener("change", (e) => { if (e.target.name === "slot") pick = +e.target.value; });
+$("slots").addEventListener("click", async (e) => {
+  const k = e.target.dataset && e.target.dataset.erase;
+  if (k == null || !confirm(`Remove "${slots[+k].name}" from the keyboard?`)) return;
+  const r = await request(dev, K.msgErase(+k), K.CMD.ERASE, 4000), rc = r && K.parseReply(r, K.CMD.ERASE);
+  $("status").textContent = rc ? (rc.rc ? K.RC[rc.rc] || `error ${rc.rc}` : `Slot ${+k + 1} is empty now.`) : "The keyboard did not answer.";
+  await refresh();
+});
+$("conn").addEventListener("click", connect);
+$("send").addEventListener("click", async () => {
+  if (!cur || !dev) return;
+  const s = slots[pick];
+  if (s && s.used && s.name !== cur.song.name && !confirm(`Slot ${pick + 1} holds "${s.name}". Put "${cur.song.name}" there instead?`)) return;
+  $("send").disabled = true;
+  $("status").textContent = "sending…";
+  const r = await request(dev, K.msgPut(pick, K.encodeRecord(cur.song)), K.CMD.PUT, 4000), rc = r && K.parseReply(r, K.CMD.PUT);
+  $("status").textContent = !rc ? "The keyboard did not answer." : rc.rc ? K.RC[rc.rc] || `error ${rc.rc}` :
+    `"${cur.song.name}" is in slot ${pick + 1}, and it is the keyboard's song now.`;
+  $("after").hidden = !(rc && !rc.rc);
+  await refresh();
+});
+
+// ------------------------------------------------------------------------------------- choosing a file ---
+$("file").addEventListener("change", (e) => e.target.files[0] && load(e.target.files[0]));
+const drop = $("drop");
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
+</script>
+</body>
+</html>

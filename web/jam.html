@@ -1,0 +1,422 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only
+     RAINBOW37: the USB jam recorder. Records stereo digital audio ("Felucca" USB audio) and live MIDI from the
+     keyboard, shows a live rainbow note roll + waveform, and downloads 16-bit .wav and .mid takes. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rainbow jam recorder</title>
+<style>
+  :root { --bg: #fff; --fg: #000; --dim: #777; --line: #ddd; --warn: #a15c00; --rec: #d92638; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #000; --fg: #fff; --dim: #888; --line: #333; --warn: #f0b060; --rec: #ff4757; }
+  }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 48px 16px; }
+  h1 { font-size: 24px; font-weight: 600; margin: 0 0 24px; }
+  h2 { font-size: 17px; font-weight: 600; margin: 32px 0 12px; }
+  p { margin: 0 0 16px; }
+  button { font: inherit; background: var(--fg); color: var(--bg); border: 0; padding: 8px 20px; cursor: pointer; }
+  button.rec { background: var(--rec); color: #fff; font-weight: 600; }
+  button.quiet { background: none; color: var(--fg); border: 1px solid var(--line); padding: 4px 12px; font-size: 14px; }
+  button:disabled { opacity: .3; cursor: default; }
+  input, select { font: inherit; font-size: 15px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); padding: 4px 6px; }
+  input[type=number] { width: 4.5em; }
+  .small { color: var(--dim); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; align-items: center; margin-bottom: 16px; }
+  .grid label { color: var(--dim); font-size: 14px; }
+  canvas { width: 100%; height: 240px; display: block; border: 1px solid var(--line); margin: 8px 0 12px; }
+  audio { width: 100%; margin: 8px 0 12px; }
+  #takes { width: 100%; border-collapse: collapse; font-size: 15px; margin-bottom: 16px; }
+  #takes td { border-top: 1px solid var(--line); padding: 6px; vertical-align: middle; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Jam recorder for Rainbow mode</h1>
+  <p>Record what you and your kids play over USB: stereo digital audio straight from the keyboard plus live
+    rainbow notes, ready to replay or save as a <b>.wav</b> or <b>.mid</b> file.</p>
+  <p class="small">Plug the keyboard into USB and open in Chrome or Edge. Everything stays on this computer.
+    Tip: a saved <b>.mid</b> take can be dropped straight into <a href="../songs/" style="color:inherit">Songs for Rainbow mode</a>
+    to turn your jam into a lesson on the keyboard.</p>
+
+  <h2>1. The keyboard</h2>
+  <p><button id="conn">Connect the keyboard</button> <span id="cstat" class="small"></span></p>
+  <div id="setup" hidden>
+    <div class="grid">
+      <label for="ain">Audio input</label><select id="ain"></select>
+      <label for="min">MIDI input</label><span id="min" class="small">none</span>
+      <label for="bpm">MIDI tempo</label><span><input id="bpm" type="number" min="40" max="240" value="112"> <span class="small">bpm (for .mid export)</span></span>
+      <label for="mon">Speakers</label><label style="color:inherit"><input id="mon" type="checkbox"> play through this computer's speakers too</label>
+    </div>
+    <p id="awarn" class="small" style="color:var(--warn)" hidden></p>
+  </div>
+
+  <h2>2. Live view &amp; record</h2>
+  <canvas id="viz" width="1300" height="440"></canvas>
+  <p class="row">
+    <button id="rec" class="rec" disabled>● Record jam</button>
+    <button id="clear" class="quiet">Clear roll</button>
+    <span id="timer" class="small">ready</span>
+  </p>
+
+  <section id="out" hidden>
+    <h2>3. Recorded takes</h2>
+    <audio id="player" controls hidden></audio>
+    <p class="row">
+      <button id="dlwav" class="quiet" disabled>Download WAV</button>
+      <button id="dlmid" class="quiet" disabled>Download MIDI (.mid)</button>
+      <span id="summary" class="small"></span>
+    </p>
+    <table id="takes"></table>
+  </section>
+
+  <p class="small">RAINBOW37, Rainbow mode for the SMK-37 (GPL-3.0).
+    <a href="../songs/" style="color:inherit">Song uploader</a> · <a href="../installer/" style="color:inherit">Installer</a>.</p>
+</main>
+<script type="module">
+import * as J from "./kidjam.js";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const nowMs = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
+
+let ac = null, stream = null, srcNode = null, tapNode = null, monGain = null;
+let midiIn = null, hasAudio = false, hasMidi = false;
+let recording = false, recT0 = 0, chunksL = [], chunksR = [], midiEvents = [], recRate = 48000;
+let waveRing = new Float32Array(512), wavePos = 0, livePeak = 0;
+let activeNotes = new Map();   // note -> { startMs, col }
+let rollNotes = [];            // { note, t0, t1 } (t1 === null while held)
+let takes = [], curTake = -1;
+
+// ----------------------------------------------------------------------------------------- connecting ---
+async function openAudio(deviceId) {
+  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+  if (srcNode) { try { srcNode.disconnect(); } catch (_) {} srcNode = null; }
+  if (tapNode) { try { tapNode.disconnect(); } catch (_) {} tapNode = null; }
+  const audioConstraint = {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+    channelCount: { ideal: 2 },
+    ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+  };
+  stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
+  ac ||= new AudioContext();
+  if (ac.state === "suspended" && ac.resume) await ac.resume();
+  recRate = ac.sampleRate || 48000;
+  srcNode = ac.createMediaStreamSource(stream);
+  monGain ||= ac.createGain();
+  monGain.gain.value = $("mon").checked ? 1 : 0;
+  monGain.connect(ac.destination);
+  srcNode.connect(monGain);
+
+  const onFrames = (l, r) => {
+    let pk = 0;
+    for (let i = 0; i < l.length; i++) {
+      const a = Math.abs(l[i]), b = r ? Math.abs(r[i]) : a;
+      if (a > pk) pk = a;
+      if (b > pk) pk = b;
+      if ((i & 3) === 0) { waveRing[wavePos] = (l[i] + (r ? r[i] : l[i])) * 0.5; wavePos = (wavePos + 1) & 511; }
+    }
+    livePeak = Math.max(pk, livePeak * 0.85);
+    if (recording) {
+      chunksL.push(new Float32Array(l));
+      chunksR.push(new Float32Array(r || l));
+    }
+  };
+
+  let workletOk = false;
+  if (ac.audioWorklet && typeof Blob !== "undefined" && typeof URL !== "undefined" && URL.createObjectURL) {
+    try {
+      const code = `class JamTap extends AudioWorkletProcessor {
+        process(inputs) {
+          const ch = inputs[0];
+          if (ch && ch[0] && ch[0].length) this.port.postMessage([ch[0], ch[1] || ch[0]]);
+          return true;
+        }
+      }
+      registerProcessor("jam-tap", JamTap);`;
+      const u = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+      await ac.audioWorklet.addModule(u);
+      URL.revokeObjectURL(u);
+      tapNode = new AudioWorkletNode(ac, "jam-tap");
+      tapNode.port.onmessage = (e) => onFrames(e.data[0], e.data[1]);
+      srcNode.connect(tapNode);
+      workletOk = true;
+    } catch (_) { workletOk = false; }
+  }
+  if (!workletOk && ac.createScriptProcessor) {
+    tapNode = ac.createScriptProcessor(2048, 2, 2);
+    const zero = ac.createGain();
+    zero.gain.value = 0;
+    tapNode.onaudioprocess = (e) => {
+      const b = e.inputBuffer;
+      onFrames(b.getChannelData(0), b.numberOfChannels > 1 ? b.getChannelData(1) : b.getChannelData(0));
+    };
+    srcNode.connect(tapNode);
+    tapNode.connect(zero);
+    zero.connect(ac.destination);
+  }
+  hasAudio = true;
+}
+
+function attachMidi(port) {
+  if (midiIn) midiIn.onmidimessage = null;
+  midiIn = port;
+  if (!port) { $("min").textContent = "none (audio only)"; hasMidi = false; return; }
+  $("min").textContent = port.name || "USB MIDI";
+  hasMidi = true;
+  port.onmidimessage = (ev) => {
+    const d = ev.data;
+    if (!d || !d.length) return;
+    const st = d[0] & 0xFF, len = J.midiMsgLen(st);
+    if (!len || d.length < len) return;
+    const t = nowMs();
+    if (recording) midiEvents.push({ ms: t - recT0, data: Array.from(d.slice(0, len)) });
+    const hi = st & 0xF0, note = d[1] & 0x7F, vel = len > 2 ? d[2] & 0x7F : 0;
+    if (hi === 0x90 && vel > 0) {
+      if (!activeNotes.has(note)) {
+        const item = { note, t0: t, t1: null };
+        activeNotes.set(note, item);
+        rollNotes.push(item);
+        if (rollNotes.length > 600) rollNotes.shift();
+      }
+    } else if (hi === 0x80 || (hi === 0x90 && vel === 0)) {
+      const item = activeNotes.get(note);
+      if (item) { item.t1 = t; activeNotes.delete(note); }
+    } else if (hi === 0xB0 && (note === 120 || note === 123)) {
+      for (const item of activeNotes.values()) item.t1 = t;
+      activeNotes.clear();
+    }
+  };
+}
+
+async function connect() {
+  $("cstat").textContent = "connecting…";
+  hasAudio = false;
+  hasMidi = false;
+  let audioErr = "";
+
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    try {
+      await openAudio("");
+      const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
+      const usb = devs.find((d) => J.AUDIO_RE.test(d.label || ""));
+      $("ain").innerHTML = devs.map((d, i) =>
+        `<option value="${esc(d.deviceId)}"${usb && d.deviceId === usb.deviceId ? " selected" : ""}>${esc(d.label || `Audio input ${i + 1}`)}</option>`
+      ).join("");
+      if (usb) await openAudio(usb.deviceId);
+      $("awarn").hidden = !!usb;
+      if (!usb) {
+        $("awarn").textContent = "Tip: \"Felucca\" USB audio was not listed yet (using default mic). On macOS, if USB audio is hidden, hold PATCH + BT for 3 s on the keyboard → hold PATCH for MENU → SYSTEM → set USB SERIAL to OFF.";
+      }
+    } catch (e) { audioErr = e && e.message ? e.message : "microphone permission denied"; }
+  }
+
+  if (navigator.requestMIDIAccess) {
+    try {
+      const ma = await navigator.requestMIDIAccess({ sysex: false });
+      const ins = [...ma.inputs.values()];
+      const pick = ins.find((p) => J.PORT_RE.test(p.name || "")) || ins[0] || null;
+      if (pick && pick.open) { try { await pick.open(); } catch (_) {} }
+      attachMidi(pick);
+    } catch (_) { attachMidi(null); }
+  }
+
+  if (!hasAudio && !hasMidi) {
+    $("cstat").textContent = audioErr ? `Could not connect (${audioErr}). Allow audio/MIDI access in Chrome or Edge.`
+      : "No USB audio or MIDI found. Open in Chrome or Edge with the keyboard plugged into USB.";
+    return;
+  }
+  $("setup").hidden = false;
+  $("rec").disabled = false;
+  $("cstat").textContent = hasAudio && hasMidi ? "connected (USB audio + MIDI)"
+    : hasAudio ? "connected (audio ready)" : "connected (MIDI ready)";
+  draw();
+}
+
+$("conn").addEventListener("click", connect);
+$("ain").addEventListener("change", async () => {
+  if (! $("ain").value) return;
+  try {
+    await openAudio($("ain").value);
+    const label = ($("ain").options && $("ain").selectedIndex >= 0 ? "" : "") || $("ain").value;
+    $("awarn").hidden = J.AUDIO_RE.test(label) || $("awarn").hidden;
+  } catch (e) { $("cstat").textContent = `Audio switch failed: ${e.message}`; }
+});
+$("mon").addEventListener("change", () => { if (monGain) monGain.gain.value = $("mon").checked ? 1 : 0; });
+
+// ----------------------------------------------------------------------------------------- recording ---
+function fmtSec(s) {
+  const m = Math.floor(s / 60), r = Math.floor(s % 60);
+  return `${m}:${r < 10 ? "0" : ""}${r}`;
+}
+
+function startRec() {
+  chunksL = [];
+  chunksR = [];
+  midiEvents = [];
+  recT0 = nowMs();
+  // Capture any notes already held at the moment Record is pressed
+  for (const note of activeNotes.keys()) midiEvents.push({ ms: 0, data: [0x90, note & 0x7F, 100] });
+  recording = true;
+  $("rec").textContent = "■ Stop jam";
+  $("timer").textContent = "recording 0:00";
+}
+
+function stopRec() {
+  const durMs = Math.max(1, nowMs() - recT0);
+  recording = false;
+  $("rec").textContent = "● Record jam";
+  const left = J.concatF32(chunksL), right = J.concatF32(chunksR);
+  const wavBytes = left.length ? J.encodeWav(left, right, recRate) : null;
+  const noteCount = midiEvents.filter((e) => (e.data[0] & 0xF0) === 0x90 && e.data[2] > 0).length;
+  const midBytes = midiEvents.length ? J.encodeMidi(midiEvents, { bpm: +$("bpm").value || 112, endMs: durMs }) : null;
+
+  if (!wavBytes && !midBytes) {
+    $("timer").textContent = "nothing captured yet — play some keys and record again";
+    return;
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const take = {
+    name: `Take ${takes.length + 1}`,
+    stamp,
+    sec: left.length ? left.length / recRate : durMs / 1000,
+    notes: noteCount,
+    wavBytes,
+    midBytes,
+    wavUrl: wavBytes && typeof URL !== "undefined" && URL.createObjectURL ? URL.createObjectURL(new Blob([wavBytes], { type: "audio/wav" })) : "",
+  };
+  takes.unshift(take);
+  selectTake(0);
+  $("timer").textContent = `saved ${take.name} (${fmtSec(take.sec)})`;
+}
+
+function selectTake(idx) {
+  const t = takes[idx];
+  if (!t) return;
+  curTake = idx;
+  $("out").hidden = false;
+  $("dlwav").disabled = !t.wavBytes;
+  $("dlmid").disabled = !t.midBytes;
+  if (t.wavUrl) {
+    $("player").src = t.wavUrl;
+    $("player").hidden = false;
+  } else {
+    $("player").hidden = true;
+  }
+  $("summary").textContent = `${t.name}: ${fmtSec(t.sec)}${t.wavBytes ? `, stereo ${Math.round(recRate / 100) / 10} kHz WAV` : ""}${t.midBytes ? `, ${t.notes} MIDI note${t.notes === 1 ? "" : "s"}` : ""}`;
+  $("takes").innerHTML = takes.map((k, i) =>
+    `<tr><td><b>${esc(k.name)}</b> <span class="small">${fmtSec(k.sec)}${k.midBytes ? ` · ${k.notes} notes` : ""}</span></td>
+     <td style="text-align:right">
+       ${i === curTake ? '<span class="small">selected</span>' : `<button class="quiet" data-pick="${i}">Select</button>`}
+     </td></tr>`
+  ).join("");
+}
+
+function downloadBytes(bytes, filename, mime) {
+  if (!bytes) return;
+  const blob = new Blob([bytes], { type: mime });
+  const u = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = u;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(u), 2000);
+}
+
+$("rec").addEventListener("click", () => (recording ? stopRec() : startRec()));
+$("clear").addEventListener("click", () => { rollNotes = [...activeNotes.values()]; draw(); });
+$("takes").addEventListener("click", (e) => {
+  const p = e.target && e.target.dataset && e.target.dataset.pick;
+  if (p != null) selectTake(+p);
+});
+$("dlwav").addEventListener("click", () => {
+  const t = takes[curTake];
+  if (t && t.wavBytes) downloadBytes(t.wavBytes, `rainbow-jam-${t.stamp}.wav`, "audio/wav");
+});
+$("dlmid").addEventListener("click", () => {
+  const t = takes[curTake];
+  if (t && t.midBytes) downloadBytes(t.midBytes, `rainbow-jam-${t.stamp}.mid`, "audio/midi");
+});
+
+// ----------------------------------------------------------------------------------------- live visualizer ---
+const viz = $("viz"), g = viz.getContext("2d");
+function draw() {
+  const W = viz.width, H = viz.height, css = getComputedStyle(document.documentElement);
+  const fg = css.getPropertyValue("--fg").trim() || "#000";
+  const dim = css.getPropertyValue("--dim").trim() || "#777";
+  const line = css.getPropertyValue("--line").trim() || "#ddd";
+  const now = nowMs();
+
+  g.clearRect(0, 0, W, H);
+  const waveH = 88, top = waveH + 10, keys = J.SMK_HI - J.SMK_LO + 1, rowH = (H - top - 8) / keys;
+
+  // Top strip: stereo waveform + rainbow input level bar
+  g.fillStyle = line;
+  g.fillRect(10, waveH, W - 20, 1);
+  const meterW = Math.min(1, livePeak * 1.4) * (W - 20);
+  if (meterW > 1) {
+    const col = J.NOTE_COL[Math.floor((now / 180) % 12)];
+    g.fillStyle = col;
+    g.fillRect(10, waveH - 5, meterW, 4);
+  }
+  g.strokeStyle = recording ? "#ff4757" : fg;
+  g.lineWidth = 2;
+  g.beginPath();
+  for (let i = 0; i < 512; i++) {
+    const s = waveRing[(wavePos + i) & 511];
+    const x = 10 + ((W - 20) * i) / 511, y = waveH * 0.46 - s * (waveH * 0.38);
+    if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+  }
+  g.stroke();
+
+  // Main strip: 37-key (C3..C6) scrolling 8-second rainbow note roll
+  const spanMs = 8000, xOf = (t) => 10 + ((W - 20) * (1 - (now - t) / spanMs));
+  g.fillStyle = line;
+  for (let n = J.SMK_LO; n <= J.SMK_HI; n++) {
+    if ([1, 3, 6, 8, 10].includes(n % 12)) g.fillRect(10, top + (J.SMK_HI - n) * rowH, W - 20, rowH);
+  }
+  for (const item of rollNotes) {
+    const end = item.t1 == null ? now : item.t1;
+    if (now - end > spanMs) continue;
+    const x0 = Math.max(10, xOf(Math.max(now - spanMs, item.t0)));
+    const x1 = Math.min(W - 10, xOf(end));
+    const row = Math.max(0, Math.min(keys - 1, J.SMK_HI - item.note));
+    g.fillStyle = J.NOTE_COL[((item.note % 12) + 12) % 12];
+    g.fillRect(x0, top + row * rowH + 0.5, Math.max(4, x1 - x0), Math.max(3, rowH - 1));
+  }
+
+  // Live note / chord badge (top-left, in the note's Rainbow colour)
+  const held = [...activeNotes.keys()];
+  const label = J.chordLabel(held);
+  if (label) {
+    const lowPc = ((Math.min(...held) % 12) + 12) % 12;
+    g.font = "bold 30px -apple-system, sans-serif";
+    g.textBaseline = "middle";
+    g.fillStyle = J.NOTE_COL[lowPc];
+    g.fillText(label, 20, 42);
+  } else {
+    g.font = "20px -apple-system, sans-serif";
+    g.textBaseline = "middle";
+    g.fillStyle = dim;
+    g.fillText(recording ? "● Recording jam…" : "Play keys on the SMK-37 to see notes & waveform", 20, 42);
+  }
+
+  if (recording) $("timer").textContent = `● recording ${fmtSec((now - recT0) / 1000)}`;
+}
+
+function loop() {
+  draw();
+  requestAnimationFrame(loop);
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+draw();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

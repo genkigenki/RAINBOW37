@@ -85,6 +85,9 @@ static volatile uint8_t kb_strum;                 /* on */
 static volatile uint8_t kb_accord;                /* ACCORDION (kid.c): a black key plays its chord (seq.c key_on), F3 .. E4 */
 static volatile uint8_t kb_accord_trk;            /* .. and on this track, 0 the key's own (kid.c: the tune's arp leaves the
                                                    * chords alone) */
+#if BOARD_SMK37
+static volatile uint8_t kb_layer_trk;             /* RAINBOW37: Layer 2 track (2 = track 3 mirrors track 1's keys), 0 off */
+#endif
 static volatile uint8_t kb_strum_root, kb_strum_minor;   /* the chord picked (a pitch class, C major to begin with) */
 static uint32_t kb_strum_map(uint32_t k)
 {
@@ -602,6 +605,63 @@ static uint32_t key_vel(uint32_t k)
 #define key_vel(k) 100u                             /* the FM-1's keys have no velocity */
 #endif
 
+#if BOARD_SMK37
+static uint8_t kb_lay_ch[27][CHORD_MAX], kb_lay_n[27];
+static uint8_t ext_lay_note[FM1_NKEY];
+static int kb_lay_held(uint32_t note)
+{
+    uint32_t k, i;
+    for (k = 0; k < 27u; k++)
+        for (i = 0; i < kb_lay_n[k]; i++)
+            if (kb_lay_ch[k][i] == note)
+                return 1;
+    for (k = 0; k < FM1_NKEY; k++)
+        if (ext_lay_note[k] == note + 1u)
+            return 1;
+    return 0;
+}
+
+static __attribute__((noinline)) void kb_layer_on(uint32_t k, track_t *t, uint32_t acc)
+{
+    track_t *lt = &trk[kb_layer_trk % NTRK];
+    uint32_t n = 0, i, x;
+    if (kb_lay_n[k])
+        return;
+    if (drum_track(lt)) {
+        x = kb_map(lt, k);
+        if (x != KB_SILENT)
+            kb_lay_ch[k][n++] = (uint8_t)x;
+    } else if (acc) {
+        n = accord_chord(lt, k, song.octave, kb_lay_ch[k]);
+    } else if (drum_track(t)) {
+        x = kb_map(lt, k);
+        if (x != KB_SILENT)
+            n = chord_build(lt, x, kb_lay_ch[k]);
+    } else {
+        for (i = 0; i < kb_chn[k]; i++)
+            kb_lay_ch[k][n++] = kb_chord[k][i];
+    }
+    for (i = 0; i < n; i++) {
+        x = kb_lay_ch[k][i];
+        if (!kb_lay_held(x))
+            input_on(lt, x, acc ? (n > 3u ? 52u : 60u) : key_vel(k));
+    }
+    kb_lay_n[k] = (uint8_t)n;
+}
+
+static __attribute__((noinline)) void kb_layer_off(uint32_t k)
+{
+    track_t *lt = &trk[2];
+    uint32_t n = kb_lay_n[k], i;
+    kb_lay_n[k] = 0;
+    for (i = 0; i < n; i++) {
+        uint32_t x = kb_lay_ch[k][i];
+        if (!kb_lay_held(x))
+            input_off(lt, x);
+    }
+}
+#endif
+
 /* key k plays kb_note[k] on track t: its chord (chord.c; the note alone with CHRD OFF). A note another key
  * holds already sounds: it is not started again (nor sent to MIDI OUT); the key keeps its notes */
 static void key_on(uint32_t k, track_t *t)
@@ -622,6 +682,10 @@ static void key_on(uint32_t k, track_t *t)
     }
     kb_chn[k] = (uint8_t)n;
     last_note = kb_note[k];                         /* (step entry, the SAMPLE zone: the key's note) */
+#if BOARD_SMK37
+    if (kb_layer_trk && trk_index(t) == 0u)
+        kb_layer_on(k, t, acc);
+#endif
 }
 
 /* key k is up: the notes it started end, but those another key still holds */
@@ -636,6 +700,10 @@ static void key_off(uint32_t k, track_t *t)
         input_off(t, x);
         midi_out_event(0x08u | (0x80u | mc) << 8 | x << 16);
     }
+#if BOARD_SMK37
+    if (kb_lay_n[k])
+        kb_layer_off(k);
+#endif
 }
 
 #ifdef FM1_INPUT_LAT
@@ -681,6 +749,12 @@ static void ext_keys_block(void)
                 midi_out_event(0x08u | (0x80u | mc) << 8 | n << 16);
                 ext_note[k] = 0;
             }
+            if (ext_lay_note[k]) {
+                n = ext_lay_note[k] - 1u;
+                ext_lay_note[k] = 0;
+                if (!kb_lay_held(n))
+                    input_off(&trk[2], n);
+            }
             continue;
         }
         if (ext_note[k] || kb_boot_hold || kb_asleep || song.grid || (fm1_in.buttons & kb_mask) || kb_lock)
@@ -693,6 +767,14 @@ static void ext_keys_block(void)
         mc = trk_midi_ch(sel);
         input_on(&trk[sel], n, v);
         midi_out_event(0x09u | (0x90u | mc) << 8 | n << 16 | v << 24);
+        if (kb_layer_trk && sel == 0u) {
+            uint32_t ln = kb_map(&trk[kb_layer_trk % NTRK], (uint32_t)((int32_t)k - (int32_t)SMK_KEY_F3));
+            if (ln != KB_SILENT) {
+                if (!kb_lay_held(ln))
+                    input_on(&trk[kb_layer_trk % NTRK], ln, v);
+                ext_lay_note[k] = (uint8_t)(ln + 1u);
+            }
+        }
     }
 }
 #endif
